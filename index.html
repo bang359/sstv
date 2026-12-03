@@ -79,11 +79,28 @@
         }
         .player-status.error { color: #ff6b6b; }
 
-        /* 小屏幕适配 */
+        /* 小屏幕适配：播放画面在上，频道列表在下可滑动 */
         @media (max-width: 768px) {
+            html, body { height: 100dvh; }
             body { flex-direction: column; }
-            .channel-sidebar { width: 100%; height: auto; max-height: 200px; }
-            #video-player { height: 400px; }
+            .player-wrap { order: 1; padding: 0; flex-shrink: 0; }
+            #video-player {
+                width: 100%;
+                height: auto;
+                aspect-ratio: 16 / 9;
+                border-radius: 0;
+            }
+            .player-status { margin: 8px 12px; }
+            .channel-sidebar {
+                order: 2;
+                width: 100%;
+                flex: 1 1 auto;
+                min-height: 0;
+                max-height: none;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+                padding: 10px;
+            }
         }
     </style>
 </head>
@@ -109,7 +126,7 @@
 
     <!-- 播放器区域 -->
     <div class="player-wrap">
-        <video id="video-player" controls autoplay muted playsinline webkit-playsinline></video>
+        <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
         <div class="player-status" id="player-status">正在加载…</div>
     </div>
 
@@ -119,20 +136,29 @@
         var statusEl = document.getElementById('player-status');
         var channelBtns = document.querySelectorAll('.channel-item');
 
-        // 默认音量 50%（autoplay 需保持 muted 才能在移动端自动播放，取消静音后即为此音量）
+        // 默认音量 50%，手机/电脑一致
         video.volume = 0.5;
 
         var hls = null;      // hls.js 实例
         var mpegtsPlayer = null; // mpegts.js 实例
         var mseSupported = !!window.MediaSource; // iOS Safari 不支持 MSE
 
-        // 统一播放尝试：autoplay+muted 可在移动端自动播放；若被拦截则提示用户点击视频画面
+        // 浏览器会拦截"有声自动播放"：首次加载先尝试；若被拦截，
+        // 用户在页面任意位置点/触一下（产生手势）即立即以 50% 音量有声播放
         function tryPlay() {
             var p = video.play();
             if (p && typeof p.then === 'function') {
-                p.catch(function () { setStatus('自动播放被拦截，请点击视频画面开始播放', false); });
+                p.catch(function () { setStatus('点击页面任意位置开始播放', false); });
             }
         }
+
+        function unlockOnGesture() {
+            if (video.paused) { video.play().catch(function () {}); }
+            document.removeEventListener('click', unlockOnGesture);
+            document.removeEventListener('touchstart', unlockOnGesture);
+        }
+        document.addEventListener('click', unlockOnGesture);
+        document.addEventListener('touchstart', unlockOnGesture);
 
         // 检测流类型
         function detectType(url) {
