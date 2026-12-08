@@ -1,32 +1,308 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>ZWPlayer Preview</title>
-    <script type="text/javascript" charset="utf-8" src="https://www.zwplayer.com/zwplayer/zwplayer.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>彩虹频道</title>
+    <!-- HLS 内核：hls.js 播放 .m3u8；mpegts.js 播放 .ts / .flv -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
     <style>
-        body { margin: 0; padding: 20px; background: transparent; }
-        .vxplayer { height: 40px; margin: 0 auto; background: #222; }
-        .vxplayer-toolbar { background: #222; height: 40px; border: 1px solid #c0c0c0; padding: 6px 10px; box-sizing: border-box; position: relative; }
-        .danmubar { height: 48px; background-color: #474343; padding: 7px 10px; border-top: 0; border-color: #000; box-sizing: border-box; }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html, body { height: 100%; }
+        body {
+            background: #000;
+            color: #fff;
+            display: flex;
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        }
+
+        /* 左侧频道菜单 */
+        .channel-sidebar {
+            width: 220px;
+            background: #1a1a1a;
+            padding: 15px 10px;
+            overflow-y: auto;
+            flex-shrink: 0;
+        }
+        .sidebar-title {
+            font-size: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #333;
+            margin-bottom: 12px;
+            text-align: center;
+        }
+        .channel-item {
+            display: block;
+            width: 100%;
+            padding: 10px 12px;
+            margin-bottom: 6px;
+            background: #2d2d2d;
+            border: none;
+            color: #eee;
+            text-align: left;
+            cursor: pointer;
+            border-radius: 4px;
+            transition: 0.2s;
+            font-size: 14px;
+        }
+        .channel-item:hover { background: #444; }
+        .channel-item.active { background: #007bff; color: #fff; }
+
+        /* 右侧播放器区域 */
+        .player-wrap {
+            flex: 1;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+        }
+        #video-player {
+            width: 100%;
+            height: 720px;
+            background: #000;
+            object-fit: cover; /* 消除黑边 */
+            border-radius: 6px;
+        }
+        .player-status {
+            margin-top: 10px;
+            padding: 8px 12px;
+            font-size: 13px;
+            color: rgba(255,255,255,0.7);
+            background: rgba(255,255,255,0.04);
+            border-radius: 4px;
+            min-height: 18px;
+        }
+        .player-status.error { color: #ff6b6b; }
+
+        /* 小屏幕适配：播放画面在上，频道列表在下可滑动 */
+        @media (max-width: 768px) {
+            html, body { height: 100dvh; }
+            body { flex-direction: column; }
+            .player-wrap { order: 1; padding: 0; flex-shrink: 0; }
+            #video-player {
+                width: 100%;
+                height: auto;
+                aspect-ratio: 16 / 9;
+                border-radius: 0;
+            }
+            .player-status { margin: 8px 12px; }
+            .channel-sidebar {
+                order: 2;
+                width: 100%;
+                flex: 1 1 auto;
+                min-height: 0;
+                max-height: none;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+                padding: 10px;
+            }
+        }
     </style>
 </head>
 <body>
-    <div class="video" id="mse" style="width: 100%; height: 720px; margin: 0 auto;"></div>
-    
-    <script type="text/javascript">
-        var info = {
-            playerElm: "mse",
-            url: "http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.ts",
-            lang: "zh",
-            width: "100%",
-            height: "720",
-            useProgressTooltip: true,
-            thumbnails: {"url":"https://cdn.zwplayer.com/media/ed/thumbnail.jpg","width":160,"height":90,"row":15,"col":9,"total":131},
-            autoplay: false,
-            fixedControlbar: true
-        };
-        window.zwplayer = new ZWPlayer(info);
+    <!-- 左侧频道按钮列表 -->
+    <div class="channel-sidebar">
+        <div class="sidebar-title">频道列表</div>
+        <button class="channel-item" data-url="http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.ts">松视1台</button>
+        <button class="channel-item" data-url="http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.ts">松视2台</button>
+        <button class="channel-item" data-url="http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.ts">松视3台</button>
+        <button class="channel-item" data-url="http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.ts">惊艳</button>
+        <button class="channel-item" data-url="http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.ts">潘朵啦</button>
+        <button class="channel-item" data-url="https://d2jc41c1shgcol.cloudfront.net/live/CtiNEWS1/playlist.m3u8">中天新闻</button>
+        <button class="channel-item" data-url="http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv">凤凰中文</button>
+        <button class="channel-item" data-url="http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv">凤凰资讯</button>
+        <button class="channel-item" data-url="http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv">凤凰香港</button>
+        <button class="channel-item" data-url="https://livedata.cloudokyo.cloud/hls/094041f3-7cb6-4dd1-a2e6-de1b1e6c8d29/hls_1080p/video.m3u8">民视新闻</button>
+        <button class="channel-item" data-url="https://ntd02.akamaized.net/HD-NY/tracks-v3a1/mono.m3u8">NTD</button>
+        <button class="channel-item" data-url="http://cfss.cc/cdn/dy/nuanxinnengl.flv">CCTV2</button>
+        <button class="channel-item" data-url="http://cfss.cc/cdn/dy/cctv_video.flv">CCTV13</button>
+        <button class="channel-item" data-url="https://ali-xwl.cztv.com/live/channel011080Plxw.m3u8">浙江卫视</button>
+    </div>
+
+    <!-- 播放器区域 -->
+    <div class="player-wrap">
+        <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
+        <div class="player-status" id="player-status">正在加载…</div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var video = document.getElementById('video-player');
+        var statusEl = document.getElementById('player-status');
+        var channelBtns = document.querySelectorAll('.channel-item');
+
+        // 默认音量 50%，手机/电脑一致
+        video.volume = 0.5;
+
+        var hls = null;      // hls.js 实例
+        var mpegtsPlayer = null; // mpegts.js 实例
+        var mseSupported = !!window.MediaSource; // iOS Safari 不支持 MSE
+
+        // 浏览器会拦截"有声自动播放"：首次加载先尝试；若被拦截，
+        // 用户在页面任意位置点/触一下（产生手势）即立即以 50% 音量有声播放
+        function tryPlay() {
+            var p = video.play();
+            if (p && typeof p.then === 'function') {
+                p.catch(function () { setStatus('点击页面任意位置开始播放', false); });
+            }
+        }
+
+        function unlockOnGesture() {
+            if (video.paused) { video.play().catch(function () {}); }
+            document.removeEventListener('click', unlockOnGesture);
+            document.removeEventListener('touchstart', unlockOnGesture);
+        }
+        document.addEventListener('click', unlockOnGesture);
+        document.addEventListener('touchstart', unlockOnGesture);
+
+        // 检测流类型
+        function detectType(url) {
+            var u = url.toLowerCase().split('?')[0];
+            if (u.indexOf('.m3u8') !== -1) return 'hls';
+            if (u.indexOf('.flv') !== -1) return 'flv';
+            if (u.indexOf('.ts') !== -1) return 'ts';
+            return 'native';
+        }
+
+        function setStatus(msg, isError) {
+            statusEl.textContent = msg || '';
+            statusEl.className = 'player-status' + (isError ? ' error' : '');
+        }
+
+        // 销毁旧实例
+        function destroyPlayers() {
+            if (hls) {
+                try { hls.destroy(); } catch (e) {}
+                hls = null;
+            }
+            if (mpegtsPlayer) {
+                try { mpegtsPlayer.pause(); mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) {}
+                mpegtsPlayer = null;
+            }
+            video.removeAttribute('src');
+            video.load();
+        }
+
+        // CORS 代理失败回退链（项目规范）
+        var proxies = [
+            function (u) { return u; }, // 原始地址
+            function (u) { return 'https://gh-proxy.org/' + u; },
+            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); },
+            function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
+            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
+        ];
+
+        function loadVideo(originalUrl, proxyIndex) {
+            if (typeof proxyIndex === 'undefined') proxyIndex = 0;
+            destroyPlayers();
+
+            var type = detectType(originalUrl);
+            // 仅对 https 页面的 http/跨域源走代理；原始地址直接尝试
+            var url = proxies[proxyIndex](originalUrl);
+            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' …');
+
+            if (type === 'hls') {
+                // Safari 原生支持 HLS
+                if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    video.src = url;
+                    tryPlay();
+                    return;
+                }
+                if (window.Hls && Hls.isSupported()) {
+                    hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+                    hls.loadSource(url);
+                    hls.attachMedia(video);
+                    hls.on(Hls.Events.MANIFEST_PARSED, function () {
+                        tryPlay();
+                    });
+                    hls.on(Hls.Events.ERROR, function (event, data) {
+                        if (data.fatal) {
+                            setStatus('HLS 错误：' + data.details + '，尝试下一路径…', true);
+                            if (proxyIndex < proxies.length - 1) {
+                                loadVideo(originalUrl, proxyIndex + 1);
+                            } else {
+                                setStatus('播放失败：所有路径均不可用，请稍后重试', true);
+                            }
+                        }
+                    });
+                    return;
+                }
+                setStatus('当前浏览器不支持 HLS 播放', true);
+                return;
+            }
+
+            if (type === 'flv' || type === 'ts') {
+                // iOS Safari 不支持 MSE，无法播放 ts/flv，给出明确提示
+                if (!mseSupported) {
+                    setStatus('当前设备不支持此直播格式（iOS 仅支持 m3u8 源）', true);
+                    return;
+                }
+                if (window.mpegts && mpegts.getFeatureList().mseLivePlayback) {
+                    mpegtsPlayer = mpegts.createPlayer({
+                        type: 'mse',
+                        url: url,
+                        isLive: true,
+                        hasAudio: true,
+                        hasVideo: true
+                    }, {
+                        enableWorker: false,
+                        enableStashBuffer: false,
+                        stashInitialSize: 128,
+                        liveBufferLatencyChasing: true
+                    });
+                    mpegtsPlayer.attachMediaElement(video);
+                    mpegtsPlayer.load();
+                    tryPlay();
+                    mpegtsPlayer.on(mpegts.Events.ERROR, function (errType, errDetail) {
+                        setStatus((type === 'ts' ? 'TS' : 'FLV') + ' 错误：' + errDetail + '，尝试下一路径…', true);
+                        if (proxyIndex < proxies.length - 1) {
+                            loadVideo(originalUrl, proxyIndex + 1);
+                        } else {
+                            setStatus('播放失败：所有路径均不可用，请稍后重试', true);
+                        }
+                    });
+                    return;
+                }
+                // 兜底：原生尝试
+                video.src = url;
+                tryPlay();
+                return;
+            }
+
+            // 其它格式走原生
+            video.src = url;
+            tryPlay();
+        }
+
+        // 频道切换
+        function switchChannel(btn) {
+            channelBtns.forEach(function (b) { b.classList.remove('active'); });
+            btn.classList.add('active');
+            loadVideo(btn.getAttribute('data-url'), 0);
+        }
+
+        channelBtns.forEach(function (btn) {
+            btn.addEventListener('click', function () { switchChannel(btn); });
+        });
+
+        // 播放状态提示
+        video.addEventListener('playing', function () {
+            var active = document.querySelector('.channel-item.active');
+            setStatus('正在播放：' + (active ? active.textContent : ''));
+        });
+        video.addEventListener('waiting', function () { setStatus('缓冲中…'); });
+        video.addEventListener('error', function () {
+            setStatus('播放出错，请尝试其它频道', true);
+        });
+
+        // 默认播放第一个频道（仅高亮第一个，修复原页面多个 active 的问题）
+        if (channelBtns.length > 0) switchChannel(channelBtns[0]);
+    });
     </script>
 </body>
-</html>
+    </html>
