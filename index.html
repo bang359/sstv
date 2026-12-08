@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -428,6 +427,10 @@
                     <input id="f-timeout" type="number" min="4" max="30" step="1" value="9">
                     <div class="field-hint">超过这个时间没有画面，自动尝试下一个线路。</div>
                 </div>
+                <div class="field">
+                    <label>本机播放能力</label>
+                    <div class="field-hint" id="cap-info">检测中…</div>
+                </div>
                 <div class="modal-error" id="settings-error"></div>
             </div>
             <div class="modal-foot">
@@ -514,21 +517,40 @@
 
         /* ================= 播放引擎 ================= */
         var HTTPS_PAGE = location.protocol === 'https:';
-        var MSE_OK = !!window.MediaSource;
         var NATIVE_HLS = !!video.canPlayType('application/vnd.apple.mpegurl');
         var ctrl = null;
 
+        /* 类型识别：不只看后缀，兼顾 query 参数与无扩展名的 IPTV 地址 */
         function detectType(url) {
-            var u = String(url || '').toLowerCase().split('?')[0];
-            if (u.indexOf('m3u8') !== -1) return 'hls';
-            if (u.indexOf('.flv') !== -1 || u.indexOf('flv') !== -1) return 'flv';
-            if (u.indexOf('.ts') !== -1) return 'ts';
-            if (u.indexOf('.mp4') !== -1 || u.indexOf('.m4a') !== -1 || u.indexOf('.webm') !== -1) return 'native';
+            var raw = String(url || '').toLowerCase();
+            var path = raw.split('?')[0].split('#')[0];
+
+            if (/\.m3u8$/.test(path) || /\/m3u8\b/.test(path) || /[?&](format|type)=m3u8/.test(raw) || raw.indexOf('.m3u8') !== -1) return 'hls';
+            if (/\.flv$/.test(path) || /[?&](format|type)=flv/.test(raw) || path.indexOf('.flv') !== -1) return 'flv';
+            if (/\.(ts|m2ts|mts)$/.test(path) || /[?&](format|type)=(ts|mpegts)/.test(raw) || path.indexOf('.ts') !== -1) return 'ts';
+            if (/\.(mp4|m4v|webm|ogv|ogg)$/.test(path)) return 'native';
+
+            /* xtream codes 风格：/live/user/pass/123 —— 无扩展名，通常是 MPEG-TS */
+            if (/\/\d{1,8}$/.test(path)) return 'ts';
+            /* 常见的无扩展名 live 路径，先按 HLS 试，失败自动退到 TS */
+            if (/\/live\//.test(path) || /\/hls\//.test(path)) return 'auto';
+
             return 'auto';
         }
         function typeLabel(t) {
             return { hls: 'HLS / m3u8', flv: 'FLV', ts: 'MPEG-TS', native: '原生直连', auto: '自动识别' }[t] || '自动识别';
         }
+
+        /* MSE / mpegts.js 能力检测 */
+        var MSE_OK = !!(window.MediaSource || window.ManagedMediaSource);
+        var MPEGTS_OK = false;
+        try {
+            MPEGTS_OK = !!(window.mpegts && mpegts.isSupported && mpegts.isSupported());
+            if (MPEGTS_OK && mpegts.getFeatureList) {
+                var _feat = mpegts.getFeatureList();
+                MPEGTS_OK = !_feat || _feat.mseLivePlayback !== false;
+            }
+        } catch (e) { MPEGTS_OK = false; }
 
         var PUBLIC_PROXIES = [
             function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); },
@@ -536,14 +558,31 @@
             function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
         ];
 
+        /* 组装候选线路：引擎 × 直连/代理 */
         function buildAttempts(ch) {
             var type = (ch.type && ch.type !== 'auto') ? ch.type : detectType(ch.url);
             var engines;
-            if (type === 'hls') engines = NATIVE_HLS ? ['native', 'hlsjs'] : ['hlsjs', 'native'];
-            else if (type === 'flv') engines = ['mpegts', 'native'];
-            else if (type === 'ts') engines = ['mpegts', 'native'];
-            else if (type === 'native') engines = ['native', 'hlsjs', 'mpegts'];
-            else engines = ['hlsjs', 'mpegts', 'native'];
+
+            if (type === 'hls') {
+                engines = NATIVE_HLS ? ['native', 'hlsjs'] : ['hlsjs', 'native'];
+            } else if (type === 'flv') {
+                /* FLV 只能靠 mpegts.js 解封装，type 必须是 flv */
+                engines = ['mpegts-flv', 'mpegts-auto'];
+            } else if (type === 'ts') {
+                /* TS 交给 mpegts.js，type 用 mpegts */
+                engines = ['mpegts-ts', 'mpegts-auto', 'native'];
+            } else if (type === 'native') {
+                engines = ['native', 'hlsjs', 'mpegts-ts'];
+            } else {
+                /* 完全未知：HLS → TS → FLV → 原生，逐个试 */
+                engines = ['hlsjs', 'mpegts-ts', 'mpegts-flv', 'native'];
+            }
+
+            /* 不具备 MSE 能力时，去掉所有 mpegts 分支，避免无谓等待 */
+            if (!MSE_OK || !MPEGTS_OK) {
+                engines = engines.filter(function (e) { return e.indexOf('mpegts') !== 0; });
+            }
+            if (!engines.length) engines = ['native'];
 
             var list = [];
             var blocked = HTTPS_PAGE && /^http:\/\//i.test(ch.url);
@@ -614,7 +653,9 @@
 
             try {
                 if (a.engine === 'hlsjs') startHls(a);
-                else if (a.engine === 'mpegts') startMpegts(a);
+                else if (a.engine === 'mpegts-flv') startMpegts(a, 'flv');
+                else if (a.engine === 'mpegts-ts') startMpegts(a, 'mpegts');
+                else if (a.engine === 'mpegts-auto') startMpegts(a, 'mse');
                 else startNative(a);
             } catch (e) {
                 failAttempt();
@@ -660,32 +701,61 @@
             hls.attachMedia(video);
         }
 
-        function startMpegts(a) {
-            if (!MSE_OK || !window.mpegts || !mpegts.isSupported()) { failAttempt(); return; }
-            var player = mpegts.createPlayer({
-                type: 'mse',
-                url: a.url,
+        /* FLV / TS 都走 mpegts.js（MSE）。type 必须与真实封装一致：
+           flv → 'flv'，ts → 'mpegts'，未知 → 'mse'（按字节自动嗅探） */
+        function startMpegts(a, muxType) {
+            if (!MSE_OK) { failAttempt(); return; }
+            if (!window.mpegts || !mpegts.isSupported()) { failAttempt(); return; }
+            if (mpegts.getFeatureList && mpegts.getFeatureList().mseLivePlayback === false) {
+                failAttempt();
+                return;
+            }
+
+            var mediaSource = {
+                type: muxType,
                 isLive: true,
                 hasAudio: true,
-                hasVideo: true
-            }, {
+                hasVideo: true,
+                url: a.url
+            };
+            var config = {
                 enableWorker: true,
-                enableStashBuffer: false,
+                enableStashBuffer: false,   // 直播关闭缓存，降低延迟
                 stashInitialSize: 128,
                 lazyLoad: false,
                 autoCleanupSourceBuffer: true,
                 liveBufferLatencyChasing: true,
                 liveBufferLatencyMaxLatency: 4.0,
                 liveBufferLatencyMinRemain: 0.6,
-                fixAudioTimestampGap: true
-            });
+                fixAudioTimestampGap: true,
+                reuseRedirectedURL: true
+            };
+
+            var player;
+            try {
+                player = mpegts.createPlayer(mediaSource, config);
+            } catch (e) {
+                /* 某些环境（无 Worker / 受限内核）开 worker 会直接抛错，退回主线程 */
+                try {
+                    config.enableWorker = false;
+                    player = mpegts.createPlayer(mediaSource, config);
+                } catch (e2) {
+                    failAttempt();
+                    return;
+                }
+            }
+
             ctrl.mpegts = player;
             player.on(mpegts.Events.ERROR, function () {
                 if (ctrl && !ctrl.done) failAttempt();
             });
-            player.attachMediaElement(video);
-            player.load();
-            tryPlay();
+            try {
+                player.attachMediaElement(video);
+                player.load();
+                tryPlay();
+            } catch (e) {
+                failAttempt();
+            }
         }
 
         function startNative(a) {
@@ -1226,6 +1296,19 @@
             if (!video.muted) writeStore(STORE_VOLUME, String(video.volume));
         });
 
+        /* 能力说明：写在设置弹窗里，不占画面 */
+        var capEl = document.getElementById('cap-info');
+        if (capEl) {
+            var hlsKernel = (window.Hls && Hls.isSupported()) ? 'hls.js 可用' : (NATIVE_HLS ? '系统原生 HLS' : '不可用');
+            capEl.innerHTML =
+                'MSE（flv / ts 直播依赖）：' + (MSE_OK
+                    ? (MPEGTS_OK ? '<code>可用</code>' : '<code>MSE 可用但 mpegts.js 未就绪</code>')
+                    : '<code>不可用</code>（iOS Safari 只支持 m3u8）') +
+                '<br>HLS 内核：' + hlsKernel +
+                '<br>浏览器原生可播：MP4 / WebM' +
+                '<br>说明：flv / ts 还需要流本身是 H.264+AAC 一类浏览器可解码的编码；MPEG2、H.265 无硬解时无法播放。';
+        }
+
         render();
 
         var lastId = readStore(STORE_LAST);
@@ -1235,4 +1318,4 @@
     });
     </script>
 </body>
-    </html>
+</html>
