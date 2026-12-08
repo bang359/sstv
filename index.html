@@ -4,9 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>彩虹频道 · 增强播放器</title>
+    <title>彩虹频道</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23007bff'/%3E%3Cpath d='M28 34h44M28 50h44M28 66h26' stroke='%23fff' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E">
-    <!-- 播放内核：hls.js 处理 m3u8；mpegts.js 处理 flv / ts -->
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
     <style>
@@ -21,7 +20,6 @@
             --text-dim: rgba(255,255,255,0.55);
             --accent: #007bff;
             --danger: #ff5c5c;
-            --ok: #3ecf8e;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body { height: 100%; }
@@ -29,7 +27,8 @@
             background: var(--bg);
             color: #fff;
             display: flex;
-            min-height: 100vh;
+            height: 100vh;
+            overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
         }
 
@@ -101,6 +100,9 @@
         .channel-item:hover { background: var(--item-hover); }
         .channel-item:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
         .channel-item.active { background: var(--accent); color: #fff; }
+        /* 播放失败标记：只在左侧列表上，不遮挡画面 */
+        .channel-item.failed { box-shadow: inset 3px 0 0 var(--danger); }
+        .channel-item.failed .channel-name { color: #ff9a9a; }
         .channel-name {
             flex: 1;
             min-width: 0;
@@ -174,150 +176,24 @@
         .btn-sub:hover { color: var(--text); border-color: #555; }
         .btn-sub.on { color: #fff; border-color: var(--accent); background: rgba(0,123,255,0.18); }
 
-        /* ===== 右侧播放区 ===== */
+        /* ===== 右侧：纯净播放区，无任何按钮与提示 ===== */
         .player-wrap {
             flex: 1;
             min-width: 0;
-            padding: 16px;
+            min-height: 0;
             display: flex;
-            flex-direction: column;
-        }
-        .player-stage {
-            position: relative;
             background: #000;
-            border-radius: 6px;
-            overflow: hidden;
-            flex-shrink: 0;
+            padding: 12px;
         }
         #video-player {
             width: 100%;
-            height: 720px;
-            max-height: calc(100vh - 150px);
-            background: #000;
-            object-fit: cover; /* 消除黑边 */
+            height: 100%;
+            min-height: 0;
             display: block;
+            background: #000;
+            object-fit: contain; /* 等比适配播放器尺寸，画面不裁切、不变形 */
+            outline: none;
         }
-        /* 加载 / 错误浮层 */
-        .stage-overlay {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-direction: column;
-            gap: 14px;
-            background: rgba(0,0,0,0.55);
-            text-align: center;
-            padding: 20px;
-            transition: opacity 0.25s;
-        }
-        .stage-overlay.hidden { opacity: 0; pointer-events: none; }
-        .spinner {
-            width: 38px;
-            height: 38px;
-            border: 3px solid rgba(255,255,255,0.18);
-            border-top-color: #fff;
-            border-radius: 50%;
-            animation: spin 0.9s linear infinite;
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        .overlay-text {
-            font-size: 14px;
-            color: rgba(255,255,255,0.85);
-            line-height: 1.6;
-            max-width: 460px;
-            word-break: break-all;
-            white-space: pre-line;
-        }
-        .overlay-retry {
-            min-height: 38px;
-            padding: 0 20px;
-            background: var(--accent);
-            color: #fff;
-            border: none;
-            border-radius: 4px;
-            font-size: 14px;
-            font-family: inherit;
-            cursor: pointer;
-        }
-        .overlay-retry:hover { background: #1a8cff; }
-        .stage-overlay.error-state .spinner { display: none; }
-        .stage-overlay.error-state .overlay-text { color: #ff8b8b; }
-
-        /* 频道名角标 */
-        .channel-badge {
-            position: absolute;
-            left: 14px;
-            top: 14px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            background: rgba(0,0,0,0.55);
-            padding: 6px 12px;
-            border-radius: 4px;
-            font-size: 13px;
-            pointer-events: none;
-            opacity: 0;
-            transition: opacity 0.3s;
-        }
-        .channel-badge.show { opacity: 1; }
-        .badge-engine {
-            font-size: 11px;
-            color: var(--ok);
-            border: 1px solid rgba(62,207,142,0.45);
-            border-radius: 3px;
-            padding: 1px 5px;
-        }
-
-        /* 控制条 */
-        .player-toolbar {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-top: 10px;
-            flex-wrap: wrap;
-        }
-        .tool-btn {
-            min-height: 36px;
-            padding: 0 14px;
-            background: rgba(255,255,255,0.06);
-            border: 1px solid var(--line);
-            border-radius: 4px;
-            color: var(--text);
-            font-size: 13px;
-            font-family: inherit;
-            cursor: pointer;
-        }
-        .tool-btn:hover { background: rgba(255,255,255,0.12); }
-        .tool-select {
-            min-height: 36px;
-            padding: 0 10px;
-            background: #1c1c1c;
-            border: 1px solid var(--line);
-            border-radius: 4px;
-            color: var(--text);
-            font-size: 13px;
-            font-family: inherit;
-        }
-        .toolbar-hint {
-            font-size: 12px;
-            color: rgba(255,255,255,0.35);
-            margin-left: auto;
-        }
-
-        .player-status {
-            margin-top: 8px;
-            padding: 8px 12px;
-            font-size: 13px;
-            color: rgba(255,255,255,0.7);
-            background: rgba(255,255,255,0.04);
-            border-radius: 4px;
-            min-height: 18px;
-            word-break: break-all;
-            line-height: 1.5;
-        }
-        .player-status.error { color: #ff6b6b; }
-        .player-status.ok { color: var(--ok); }
 
         /* ===== 弹窗 ===== */
         .modal-mask {
@@ -434,21 +310,16 @@
         }
         .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-        /* ===== 窄屏 ===== */
+        /* ===== 窄屏：画面在上并等比适配，频道列表在下 ===== */
         @media (max-width: 768px) {
             html, body { height: 100dvh; }
-            body { flex-direction: column; }
-            .player-wrap { order: 1; padding: 0; flex-shrink: 0; }
-            .player-stage { border-radius: 0; }
-            #video-player { height: auto; aspect-ratio: 16 / 9; max-height: 46vh; }
-            .player-toolbar { padding: 0 12px; margin-top: 8px; }
-            .toolbar-hint { display: none; }
-            .player-status { margin: 8px 12px; font-size: 12px; }
+            body { flex-direction: column; height: 100dvh; }
+            .player-wrap { order: 1; padding: 0; flex: 0 0 auto; width: 100%; background: #000; }
+            #video-player { width: 100%; height: auto; aspect-ratio: 16 / 9; }
             .channel-sidebar { order: 2; width: 100%; flex: 1 1 auto; min-height: 0; max-height: none; }
             .sidebar-head { padding: 10px 12px; }
             .sidebar-search { padding: 8px 12px 0; }
             .channel-list { padding: 8px 12px 10px; }
-            .channel-badge { left: 10px; top: 10px; font-size: 12px; }
         }
     </style>
 </head>
@@ -478,36 +349,12 @@
         </div>
     </div>
 
-    <!-- ===== 右侧：播放器 ===== -->
-    <div class="player-wrap">
-        <div class="player-stage" id="player-stage">
-            <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
-            <div class="channel-badge" id="channel-badge">
-                <span id="badge-name">未选择频道</span>
-                <span class="badge-engine" id="badge-engine" hidden></span>
-            </div>
-            <div class="stage-overlay" id="stage-overlay">
-                <div class="spinner" id="spinner"></div>
-                <div class="overlay-text" id="overlay-text">正在加载…</div>
-                <button class="overlay-retry" id="overlay-retry" type="button" hidden>重新连接</button>
-            </div>
-        </div>
-
-        <div class="player-toolbar">
-            <button class="tool-btn" id="btn-reload" type="button">重连</button>
-            <button class="tool-btn" id="btn-mute" type="button">静音</button>
-            <select class="tool-select" id="quality-select" title="清晰度">
-                <option value="-1">自动清晰度</option>
-            </select>
-            <button class="tool-btn" id="btn-pip" type="button" hidden>画中画</button>
-            <button class="tool-btn" id="btn-fullscreen" type="button">全屏</button>
-            <span class="toolbar-hint">空格 播放/暂停 · F 全屏 · M 静音 · R 重连 · ↑↓ 切台</span>
-        </div>
-
-        <div class="player-status" id="player-status">正在加载…</div>
+    <!-- ===== 右侧：纯播放画面 ===== -->
+    <div class="player-wrap" id="player-wrap">
+        <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
     </div>
 
-    <!-- ===== 弹窗 ===== -->
+    <!-- ===== 添加 / 修改 / 批量导入 ===== -->
     <div class="modal-mask" id="modal-mask" hidden>
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
             <div class="modal-head">
@@ -559,7 +406,7 @@
         </div>
     </div>
 
-    <!-- ===== 设置弹窗 ===== -->
+    <!-- ===== 设置 ===== -->
     <div class="modal-mask" id="settings-mask" hidden>
         <div class="modal" role="dialog" aria-modal="true">
             <div class="modal-head">
@@ -571,7 +418,7 @@
                     <label for="f-proxy">CORS 代理前缀（可选）</label>
                     <input id="f-proxy" type="text" placeholder="https://你的代理/?url=" autocomplete="off" spellcheck="false">
                     <div class="field-hint">
-                        填在直连失败之后使用，例如 <code>https://your-proxy.com/?url=</code>，程序会自动拼接并 URL 编码原地址。
+                        直连失败后使用，例如 <code>https://your-proxy.com/?url=</code>，程序会自动拼接并 URL 编码原地址。
                         留空则只用内置公共代理。<br>
                         注意：http:// 的源在 https 页面下会被浏览器拦截（混合内容），必须走代理。
                     </div>
@@ -594,17 +441,8 @@
 
     <script>
     document.addEventListener('DOMContentLoaded', function () {
-        /* ================= 元素引用 ================= */
         var video = document.getElementById('video-player');
-        var statusEl = document.getElementById('player-status');
-        var overlay = document.getElementById('stage-overlay');
-        var overlayText = document.getElementById('overlay-text');
-        var overlayRetry = document.getElementById('overlay-retry');
-        var spinner = document.getElementById('spinner');
-        var badge = document.getElementById('channel-badge');
-        var badgeName = document.getElementById('badge-name');
-        var badgeEngine = document.getElementById('badge-engine');
-        var qualitySelect = document.getElementById('quality-select');
+        var playerWrap = document.getElementById('player-wrap');
 
         var listEl = document.getElementById('channel-list');
         var countEl = document.getElementById('channel-count');
@@ -678,53 +516,7 @@
         var HTTPS_PAGE = location.protocol === 'https:';
         var MSE_OK = !!window.MediaSource;
         var NATIVE_HLS = !!video.canPlayType('application/vnd.apple.mpegurl');
-        var ENGINE_LABEL = { hlsjs: 'HLS', mpegts: 'TS/FLV', native: '直连' };
-
-        var ctrl = null; // 当前播放控制器
-
-        function setStatus(msg, kind) {
-            statusEl.textContent = msg || '';
-            statusEl.className = 'player-status' + (kind ? ' ' + kind : '');
-        }
-
-        function showOverlay(text, isError, showRetry) {
-            overlayText.textContent = text;
-            overlay.classList.remove('hidden');
-            overlay.classList.toggle('error-state', !!isError);
-            spinner.style.display = isError ? 'none' : 'block';
-            overlayRetry.hidden = !showRetry;
-        }
-        function hideOverlay() { overlay.classList.add('hidden'); }
-
-        function flashBadge(name, engine) {
-            badgeName.textContent = name || '';
-            if (engine) {
-                badgeEngine.hidden = false;
-                badgeEngine.textContent = engine;
-            } else {
-                badgeEngine.hidden = true;
-            }
-            badge.classList.add('show');
-            clearTimeout(flashBadge._t);
-            flashBadge._t = setTimeout(function () { badge.classList.remove('show'); }, 3200);
-        }
-
-        function tryPlay() {
-            var p = video.play();
-            if (p && typeof p.then === 'function') {
-                p.catch(function () {
-                    setStatus('浏览器拦截了自动播放，点一下画面即可出声', '');
-                });
-            }
-        }
-
-        function unlockOnGesture() {
-            if (video.paused && ctrl && ctrl.done) { video.play().catch(function () {}); }
-            document.removeEventListener('click', unlockOnGesture);
-            document.removeEventListener('touchstart', unlockOnGesture);
-        }
-        document.addEventListener('click', unlockOnGesture);
-        document.addEventListener('touchstart', unlockOnGesture);
+        var ctrl = null;
 
         function detectType(url) {
             var u = String(url || '').toLowerCase().split('?')[0];
@@ -738,14 +530,12 @@
             return { hls: 'HLS / m3u8', flv: 'FLV', ts: 'MPEG-TS', native: '原生直连', auto: '自动识别' }[t] || '自动识别';
         }
 
-        /* 公共 CORS 代理（直连失败后再用） */
         var PUBLIC_PROXIES = [
-            { label: '代理1', fn: function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); } },
-            { label: '代理2', fn: function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); } },
-            { label: '代理3', fn: function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); } }
+            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); },
+            function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
+            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
         ];
 
-        /* 组装候选线路：引擎 × 直连/代理 */
         function buildAttempts(ch) {
             var type = (ch.type && ch.type !== 'auto') ? ch.type : detectType(ch.url);
             var engines;
@@ -758,31 +548,22 @@
             var list = [];
             var blocked = HTTPS_PAGE && /^http:\/\//i.test(ch.url);
 
-            // https 页面里的 http 源会被浏览器按混合内容直接拦截，不再浪费一次直连
             if (!blocked) {
-                engines.forEach(function (e) {
-                    list.push({ engine: e, url: ch.url, proxy: '直连' });
-                });
+                engines.forEach(function (e) { list.push({ engine: e, url: ch.url }); });
             }
 
             var proxies = [];
-            if (proxyPrefix) proxies.push({ label: '自定义代理', url: proxyPrefix + encodeURIComponent(ch.url) });
-            PUBLIC_PROXIES.forEach(function (p) { proxies.push({ label: p.label, url: p.fn(ch.url) }); });
-            proxies.slice(0, proxyPrefix ? 3 : 3).forEach(function (p) {
-                list.push({ engine: engines[0], url: p.url, proxy: p.label });
-            });
+            if (proxyPrefix) proxies.push(proxyPrefix + encodeURIComponent(ch.url));
+            PUBLIC_PROXIES.forEach(function (fn) { proxies.push(fn(ch.url)); });
+            proxies.slice(0, 3).forEach(function (u) { list.push({ engine: engines[0], url: u }); });
 
             return { type: type, attempts: list, mixedBlocked: blocked };
         }
 
-        /* 彻底销毁当前播放资源，防止切台后后台继续下载 */
         function cleanup() {
             if (!ctrl) return;
             if (ctrl.timer) { clearTimeout(ctrl.timer); ctrl.timer = null; }
-            if (ctrl.hls) {
-                try { ctrl.hls.destroy(); } catch (e) {}
-                ctrl.hls = null;
-            }
+            if (ctrl.hls) { try { ctrl.hls.destroy(); } catch (e) {} ctrl.hls = null; }
             if (ctrl.mpegts) {
                 try {
                     ctrl.mpegts.pause();
@@ -792,20 +573,24 @@
                 } catch (e) {}
                 ctrl.mpegts = null;
             }
-            try {
-                video.removeAttribute('src');
-                video.load();
-            } catch (e) {}
+            try { video.removeAttribute('src'); video.load(); } catch (e) {}
         }
 
-        function resetQuality() {
-            qualitySelect.innerHTML = '<option value="-1">自动清晰度</option>';
-            qualitySelect.disabled = true;
+        function tryPlay() {
+            var p = video.play();
+            if (p && typeof p.then === 'function') { p.catch(function () {}); }
         }
 
-        function failAttempt(reason) {
+        function markRow(state) {
+            var row = currentId ? listEl.querySelector('.channel-item[data-id="' + currentId + '"]') : null;
+            if (!row) return;
+            row.classList.toggle('failed', state === 'failed');
+            if (state === 'failed') row.title = '该源暂时无法播放，可换台或重试';
+            else row.removeAttribute('title');
+        }
+
+        function failAttempt() {
             if (!ctrl || ctrl.done) return;
-            ctrl.reasons.push(reason);
             cleanup();
             ctrl.hls = null;
             ctrl.mpegts = null;
@@ -816,17 +601,15 @@
         function startAttempt() {
             if (!ctrl) return;
             if (ctrl.idx >= ctrl.attempts.length) {
-                finishFail();
+                ctrl.done = true;
+                cleanup();
+                markRow('failed');
                 return;
             }
             var a = ctrl.attempts[ctrl.idx++];
             ctrl.engine = a.engine;
-            var tip = '正在连接：' + (a.proxy) + ' · ' + (ENGINE_LABEL[a.engine] || a.engine);
-            setStatus(tip + ' …');
-            showOverlay(tip + '…', false, false);
-
             ctrl.timer = setTimeout(function () {
-                if (ctrl && !ctrl.done) failAttempt(a.proxy + '/超时无响应');
+                if (ctrl && !ctrl.done) failAttempt();
             }, connTimeout * 1000);
 
             try {
@@ -834,12 +617,12 @@
                 else if (a.engine === 'mpegts') startMpegts(a);
                 else startNative(a);
             } catch (e) {
-                failAttempt(a.proxy + '/' + (e && e.message ? e.message : '异常'));
+                failAttempt();
             }
         }
 
         function startHls(a) {
-            if (!window.Hls || !Hls.isSupported()) { failAttempt('hls.js 不可用'); return; }
+            if (!window.Hls || !Hls.isSupported()) { failAttempt(); return; }
             var hls = new Hls({
                 enableWorker: true,
                 lowLatencyMode: true,
@@ -857,34 +640,20 @@
             ctrl.netRetry = 0;
             ctrl.mediaRetry = 0;
 
-            hls.on(Hls.Events.MANIFEST_PARSED, function () {
-                if (!ctrl || ctrl.done) return;
-                buildQualityList(hls);
-                tryPlay();
-            });
-            hls.on(Hls.Events.LEVEL_SWITCHED, function (evt, data) {
-                if (!ctrl || ctrl.done) return;
-                var lv = hls.levels && hls.levels[data.level];
-                if (lv && ctrl.done) {
-                    setStatus('正在播放：' + ctrl.channel.name + '　' + (lv.height ? lv.height + 'p' : Math.round(lv.bitrate / 1000) + 'kbps'), 'ok');
-                }
-            });
+            hls.on(Hls.Events.MANIFEST_PARSED, function () { tryPlay(); });
             hls.on(Hls.Events.ERROR, function (evt, data) {
-                if (!data || !data.fatal) return;
-                if (!ctrl || ctrl.done) return;
+                if (!data || !data.fatal || !ctrl || ctrl.done) return;
                 if (data.type === Hls.ErrorTypes.NETWORK_ERROR && ctrl.netRetry < 2) {
                     ctrl.netRetry++;
-                    setStatus('网络中断，第 ' + ctrl.netRetry + ' 次尝试重连…');
                     try { hls.startLoad(); } catch (e) {}
                     return;
                 }
                 if (data.type === Hls.ErrorTypes.MEDIA_ERROR && ctrl.mediaRetry < 2) {
                     ctrl.mediaRetry++;
-                    setStatus('解码异常，正在恢复…');
                     try { hls.recoverMediaError(); } catch (e) {}
                     return;
                 }
-                failAttempt(a.proxy + '/HLS ' + data.details);
+                failAttempt();
             });
 
             hls.loadSource(a.url);
@@ -892,8 +661,7 @@
         }
 
         function startMpegts(a) {
-            if (!MSE_OK) { failAttempt('当前设备不支持 MSE（iOS 只支持 m3u8）'); return; }
-            if (!window.mpegts || !mpegts.isSupported()) { failAttempt('mpegts.js 不可用'); return; }
+            if (!MSE_OK || !window.mpegts || !mpegts.isSupported()) { failAttempt(); return; }
             var player = mpegts.createPlayer({
                 type: 'mse',
                 url: a.url,
@@ -912,9 +680,8 @@
                 fixAudioTimestampGap: true
             });
             ctrl.mpegts = player;
-            player.on(mpegts.Events.ERROR, function (type, detail) {
-                if (!ctrl || ctrl.done) return;
-                failAttempt(a.proxy + '/' + (detail || type));
+            player.on(mpegts.Events.ERROR, function () {
+                if (ctrl && !ctrl.done) failAttempt();
             });
             player.attachMediaElement(video);
             player.load();
@@ -927,46 +694,9 @@
             tryPlay();
         }
 
-        function buildQualityList(hls) {
-            resetQuality();
-            if (!hls.levels || hls.levels.length < 2) return;
-            qualitySelect.disabled = false;
-            hls.levels.forEach(function (lv, i) {
-                var opt = document.createElement('option');
-                opt.value = String(i);
-                opt.textContent = lv.height ? lv.height + 'p' : Math.round(lv.bitrate / 1000) + ' kbps';
-                qualitySelect.appendChild(opt);
-            });
-            qualitySelect.value = '-1';
-        }
-
-        function markSuccess() {
-            if (!ctrl || ctrl.done) return;
-            ctrl.done = true;
-            if (ctrl.timer) { clearTimeout(ctrl.timer); ctrl.timer = null; }
-            hideOverlay();
-            var a = ctrl.attempts[ctrl.idx - 1] || { proxy: '直连', engine: ctrl.engine };
-            flashBadge(ctrl.channel.name, ENGINE_LABEL[a.engine] || a.engine);
-            setStatus('正在播放：' + ctrl.channel.name + '　（' + (a.proxy === '直连' ? '直连' : a.proxy) + '）', 'ok');
-        }
-
-        function finishFail() {
-            if (!ctrl) return;
-            if (ctrl.timer) { clearTimeout(ctrl.timer); ctrl.timer = null; }
-            cleanup();
-            var reasons = ctrl.reasons.slice(-3).join('；');
-            var extra = ctrl.mixedBlocked
-                ? '所有线路均未成功。该源是 http:// 地址，在 https 页面下会被浏览器拦截，需要在“设置”里填自建代理。'
-                : '所有线路均未成功。常见原因：源已失效、防盗链（需 Referer/UA）、服务器未开放跨域、或该格式浏览器无法解码。';
-            setStatus('播放失败：' + extra, 'error');
-            showOverlay(extra + (reasons ? '\n最后错误：' + reasons : ''), true, true);
-        }
-
-        /* 播放一个频道 */
-        function playChannel(ch, silent) {
+        function playChannel(ch) {
             if (!ch) return;
             cleanup();
-            resetQuality();
             var built = buildAttempts(ch);
             ctrl = {
                 channel: ch,
@@ -979,29 +709,38 @@
                 mpegts: null,
                 timer: null,
                 done: false,
-                reasons: [],
                 netRetry: 0,
                 mediaRetry: 0
             };
-            badgeName.textContent = ch.name;
-            badgeEngine.hidden = true;
-            showOverlay('正在加载 ' + ch.name + ' …', false, false);
-            setStatus('正在加载：' + ch.name + ' …');
-            if (!silent) flashBadge(ch.name, '');
             startAttempt();
         }
 
-        /* 播放事件 */
         video.addEventListener('playing', function () {
-            if (!ctrl) return;
-            markSuccess();
-        });
-        video.addEventListener('waiting', function () {
-            if (ctrl && ctrl.done) setStatus('缓冲中…');
+            if (!ctrl || ctrl.done) return;
+            ctrl.done = true;
+            if (ctrl.timer) { clearTimeout(ctrl.timer); ctrl.timer = null; }
+            markRow('playing');
         });
         video.addEventListener('error', function () {
-            if (!ctrl) return;
-            if (ctrl.engine === 'native') failAttempt('浏览器无法解码该地址');
+            if (!ctrl || ctrl.done) return;
+            if (ctrl.engine === 'native') failAttempt();
+        });
+
+        function unlockOnGesture() {
+            if (video.paused && ctrl && ctrl.done) { video.play().catch(function () {}); }
+            document.removeEventListener('click', unlockOnGesture);
+            document.removeEventListener('touchstart', unlockOnGesture);
+        }
+        document.addEventListener('click', unlockOnGesture);
+        document.addEventListener('touchstart', unlockOnGesture);
+
+        /* 双击画面即可全屏（无按钮） */
+        video.addEventListener('dblclick', function () {
+            if (document.fullscreenElement) {
+                document.exitFullscreen().catch(function () {});
+            } else if (playerWrap.requestFullscreen) {
+                playerWrap.requestFullscreen().catch(function () {});
+            }
         });
 
         /* ================= 频道数据与列表 ================= */
@@ -1095,7 +834,9 @@
             writeStore(STORE_LAST, id);
             var nodes = listEl.querySelectorAll('.channel-item');
             for (var i = 0; i < nodes.length; i++) {
-                nodes[i].classList.toggle('active', nodes[i].getAttribute('data-id') === id);
+                var isCur = nodes[i].getAttribute('data-id') === id;
+                nodes[i].classList.toggle('active', isCur);
+                if (isCur) nodes[i].classList.remove('failed');
             }
             playChannel(ch);
         }
@@ -1131,53 +872,7 @@
             render();
         });
 
-        /* ================= 播放器工具栏 ================= */
-        document.getElementById('btn-reload').addEventListener('click', function () {
-            if (!currentId) { toast('请先选择一个频道'); return; }
-            selectChannel(currentId);
-            toast('正在重连');
-        });
-
-        var muteBtn = document.getElementById('btn-mute');
-        muteBtn.addEventListener('click', function () { video.muted = !video.muted; });
-        video.addEventListener('volumechange', function () {
-            muteBtn.textContent = (video.muted || video.volume === 0) ? '取消静音' : '静音';
-            if (!video.muted) writeStore(STORE_VOLUME, String(video.volume));
-        });
-
-        qualitySelect.addEventListener('change', function () {
-            if (!ctrl || !ctrl.hls) { toast('当前频道不支持清晰度切换'); return; }
-            var v = parseInt(qualitySelect.value, 10);
-            ctrl.hls.currentLevel = isNaN(v) ? -1 : v;
-        });
-
-        function toggleFullscreen() {
-            var stage = document.getElementById('player-stage');
-            if (document.fullscreenElement) {
-                document.exitFullscreen().catch(function () {});
-            } else if (stage.requestFullscreen) {
-                stage.requestFullscreen().catch(function () {});
-            }
-        }
-        document.getElementById('btn-fullscreen').addEventListener('click', toggleFullscreen);
-
-        var pipBtn = document.getElementById('btn-pip');
-        if (document.pictureInPictureEnabled) {
-            pipBtn.hidden = false;
-            pipBtn.addEventListener('click', function () {
-                if (document.pictureInPictureElement) {
-                    document.exitPictureInPicture().catch(function () {});
-                } else {
-                    video.requestPictureInPicture().catch(function () { toast('当前画面无法进入画中画'); });
-                }
-            });
-        }
-
-        overlayRetry.addEventListener('click', function () {
-            if (currentId) selectChannel(currentId);
-        });
-
-        /* 键盘快捷键 */
+        /* 键盘：空格播放/暂停、F 全屏、M 静音、R 重连、↑↓ 切台 */
         document.addEventListener('keydown', function (e) {
             var tag = (e.target.tagName || '').toLowerCase();
             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -1190,7 +885,8 @@
                     if (video.paused) { video.play().catch(function () {}); } else { video.pause(); }
                     break;
                 case 'f': case 'F':
-                    toggleFullscreen();
+                    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+                    else if (playerWrap.requestFullscreen) playerWrap.requestFullscreen().catch(function () {});
                     break;
                 case 'm': case 'M':
                     video.muted = !video.muted;
@@ -1452,8 +1148,6 @@
             if (currentId === id) {
                 currentId = null;
                 cleanup();
-                showOverlay('频道已删除，请重新选择', true, false);
-                setStatus('频道已删除');
             }
             render();
             toast('已删除：' + ch.name);
@@ -1522,13 +1216,15 @@
             toastEl.textContent = msg;
             toastEl.classList.add('show');
             clearTimeout(toastTimer);
-            toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+            toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2400);
         }
 
         /* ================= 启动 ================= */
         var savedVol = parseFloat(readStore(STORE_VOLUME));
         video.volume = (savedVol >= 0 && savedVol <= 1) ? savedVol : 0.5;
-        muteBtn.textContent = video.muted ? '取消静音' : '静音';
+        video.addEventListener('volumechange', function () {
+            if (!video.muted) writeStore(STORE_VOLUME, String(video.volume));
+        });
 
         render();
 
@@ -1536,8 +1232,7 @@
         var startCh = lastId ? findChannel(lastId) : null;
         if (!startCh) startCh = allChannels()[0] || null;
         if (startCh) selectChannel(startCh.id);
-        else showOverlay('还没有频道，点左侧“添加直播源”开始', true, false);
     });
     </script>
 </body>
-</html>
+    </html>
