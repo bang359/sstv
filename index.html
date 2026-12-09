@@ -473,14 +473,6 @@
             <span class="count-pill" id="channel-count">0</span>
         </div>
 
-        <div class="search-wrap">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/>
-                <path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-            <input class="search-input" id="channel-search" type="search" placeholder="搜索频道" autocomplete="off">
-        </div>
-
         <div class="channel-list" id="channel-list"></div>
 
         <div class="sidebar-foot">
@@ -573,15 +565,15 @@
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
         var BUILTIN_CHANNELS = [
-            { id: 'b01', name: '松视1台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.ts' },
-            { id: 'b02', name: '松视2台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.ts' },
-            { id: 'b03', name: '松视3台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.ts' },
-            { id: 'b04', name: '惊艳', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.ts' },
-            { id: 'b05', name: '潘朵啦', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.ts' },
+            { id: 'b01', name: '松视1台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.m3u8' },
+            { id: 'b02', name: '松视2台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.m3u8' },
+            { id: 'b03', name: '松视3台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.m3u8' },
+            { id: 'b04', name: '惊艳', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.m3u8' },
+            { id: 'b05', name: '潘朵啦', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.m3u8' },
             { id: 'b06', name: '中天新闻', url: 'https://d2jc41c1shgcol.cloudfront.net/live/CtiNEWS1/playlist.m3u8' },
-            { id: 'b07', name: '凤凰中文', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv' },
-            { id: 'b08', name: '凤凰资讯', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv' },
-            { id: 'b09', name: '凤凰香港', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv' },
+            { id: 'b07', name: '凤凰中文', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.m3u8' },
+            { id: 'b08', name: '凤凰资讯', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.m3u8' },
+            { id: 'b09', name: '凤凰香港', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.m3u8' },
             { id: 'b10', name: '民视新闻', url: 'https://livedata.cloudokyo.cloud/hls/094041f3-7cb6-4dd1-a2e6-de1b1e6c8d29/hls_1080p/video.m3u8' },
             { id: 'b11', name: 'NTD', url: 'https://ntd02.akamaized.net/HD-NY/tracks-v3a1/mono.m3u8' },
             { id: 'b12', name: 'CCTV2', url: 'http://cfss.cc/cdn/dy/nuanxinnengl.flv' },
