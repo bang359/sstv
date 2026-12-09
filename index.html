@@ -82,31 +82,6 @@
             flex-shrink: 0;
         }
 
-        .search-wrap { position: relative; padding: 0 16px 12px; }
-        .search-wrap svg {
-            position: absolute;
-            left: 26px;
-            top: 50%;
-            transform: translateY(-50%);
-            margin-top: -6px;
-            color: var(--text-faint);
-            pointer-events: none;
-        }
-        .search-input {
-            width: 100%;
-            height: 36px;
-            background: var(--surface-2);
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
-            color: var(--text);
-            font-size: 13px;
-            padding: 0 12px 0 34px;
-            outline: none;
-            transition: border-color 0.15s, background 0.15s;
-        }
-        .search-input::placeholder { color: var(--text-faint); }
-        .search-input:focus { border-color: var(--accent); background: #1a1f27; }
-
         .channel-list {
             flex: 1;
             min-height: 0;
@@ -460,7 +435,6 @@
                 border-top: 1px solid var(--line-soft);
             }
             .brand { padding: 12px 14px 10px; }
-            .search-wrap { padding: 0 14px 10px; }
             .channel-list { padding: 0 10px 10px; }
             .sidebar-foot { padding: 10px 14px 14px; }
         }
@@ -480,14 +454,6 @@
                 <span class="brand-sub">LIVE TV</span>
             </div>
             <span class="count-pill" id="channel-count">0</span>
-        </div>
-
-        <div class="search-wrap">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/>
-                <path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-            <input class="search-input" id="channel-search" type="search" placeholder="搜索频道" autocomplete="off">
         </div>
 
         <div class="channel-list" id="channel-list"></div>
@@ -587,7 +553,6 @@
         var statusText = document.getElementById('status-text');
         var listEl = document.getElementById('channel-list');
         var countEl = document.getElementById('channel-count');
-        var searchEl = document.getElementById('channel-search');
         var manageBtn = document.getElementById('btn-manage');
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
@@ -855,23 +820,18 @@
             var items = allChannels();
             countEl.textContent = items.length;
 
-            var q = searchEl.value.trim().toLowerCase();
-            var visible = q ? items.filter(function (c) {
-                return c.name.toLowerCase().indexOf(q) !== -1 || c.url.toLowerCase().indexOf(q) !== -1;
-            }) : items;
-
             listEl.innerHTML = '';
-            if (!visible.length) {
+            if (!items.length) {
                 var empty = document.createElement('div');
                 empty.className = 'empty-state';
-                empty.textContent = q ? '没有找到匹配的频道' : '还没有频道\n点下方“添加直播源”开始';
+                empty.textContent = '还没有频道\n点下方“添加直播源”开始';
                 empty.style.whiteSpace = 'pre-line';
                 listEl.appendChild(empty);
                 return;
             }
 
             var frag = document.createDocumentFragment();
-            visible.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
+            items.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
             listEl.appendChild(frag);
 
             if (currentId) {
@@ -933,8 +893,6 @@
             e.preventDefault();
             switchChannel(findChannel(row.getAttribute('data-id')));
         });
-
-        searchEl.addEventListener('input', render);
 
         manageBtn.addEventListener('click', function () {
             manageMode = !manageMode;
