@@ -82,31 +82,6 @@
             flex-shrink: 0;
         }
 
-        .search-wrap { position: relative; padding: 0 16px 12px; }
-        .search-wrap svg {
-            position: absolute;
-            left: 26px;
-            top: 50%;
-            transform: translateY(-50%);
-            margin-top: -6px;
-            color: var(--text-faint);
-            pointer-events: none;
-        }
-        .search-input {
-            width: 100%;
-            height: 36px;
-            background: var(--surface-2);
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
-            color: var(--text);
-            font-size: 13px;
-            padding: 0 12px 0 34px;
-            outline: none;
-            transition: border-color 0.15s, background 0.15s;
-        }
-        .search-input::placeholder { color: var(--text-faint); }
-        .search-input:focus { border-color: var(--accent); background: #1a1f27; }
-
         .channel-list {
             flex: 1;
             min-height: 0;
@@ -451,7 +426,6 @@
                 border-top: 1px solid var(--line-soft);
             }
             .brand { padding: 12px 14px 10px; }
-            .search-wrap { padding: 0 14px 10px; }
             .channel-list { padding: 0 10px 10px; }
             .sidebar-foot { padding: 10px 14px 14px; }
         }
@@ -560,7 +534,6 @@
         var statusText = document.getElementById('status-text');
         var listEl = document.getElementById('channel-list');
         var countEl = document.getElementById('channel-count');
-        var searchEl = document.getElementById('channel-search');
         var manageBtn = document.getElementById('btn-manage');
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
@@ -625,6 +598,7 @@
         var hls = null;
         var mpegtsPlayer = null;
         var mseSupported = !!window.MediaSource;
+        var nativeMode = false;
 
         function tryPlay() {
             var p = video.play();
@@ -659,6 +633,7 @@
         }
 
         function destroyPlayers() {
+            nativeMode = false;
             if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
             if (mpegtsPlayer) {
                 try { mpegtsPlayer.pause(); mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) {}
@@ -670,22 +645,36 @@
 
         var proxies = [
             function (u) { return u; },
-            function (u) { return 'https://gh-proxy.org/' + u; },
-            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); },
             function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
-            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
+            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); },
+            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); }
         ];
 
-        function loadVideo(originalUrl, proxyIndex, forcedType) {
+        function loadVideo(originalUrl, proxyIndex, forcedType, triedCross) {
             if (typeof proxyIndex === 'undefined') proxyIndex = 0;
             destroyPlayers();
 
             var type = (forcedType && forcedType !== 'auto') ? forcedType : detectType(originalUrl);
+
+            /* HTTPS 页面里的 http 源会被浏览器直接拦截，跳过直连，省一次必然失败 */
+            var mixed = (location.protocol === 'https:' && /^http:\/\//i.test(originalUrl));
+            if (mixed && proxyIndex === 0) proxyIndex = 1;
+
+            /* m3u8 / ts / flv 认错格式时互相兜底再试一轮 */
+            function crossRetry(nextType) {
+                if (triedCross) {
+                    setStatus('播放失败：源已失效、需要防盗链头，或格式不被支持', 'error');
+                    return;
+                }
+                loadVideo(originalUrl, 0, nextType, true);
+            }
+
             var url = proxies[proxyIndex](originalUrl);
-            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' …', '');
+            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' · ' + typeLabel(type) + ' …', '');
 
             if (type === 'hls') {
                 if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                    nativeMode = true;
                     video.src = url;
                     tryPlay();
                     return;
@@ -698,9 +687,10 @@
                     hls.on(Hls.Events.ERROR, function (event, data) {
                         if (data.fatal) {
                             if (proxyIndex < proxies.length - 1) {
-                                loadVideo(originalUrl, proxyIndex + 1, forcedType);
+                                loadVideo(originalUrl, proxyIndex + 1, forcedType, triedCross);
                             } else {
-                                setStatus('播放失败：源已失效或需要防盗链头（HLS）', 'error');
+                                /* 有些源是裸 TS/FLV 却挂着 .m3u8 后缀，换内核再试 */
+                                crossRetry('ts');
                             }
                         }
                     });
@@ -733,18 +723,20 @@
                     tryPlay();
                     mpegtsPlayer.on(mpegts.Events.ERROR, function (errType, errDetail) {
                         if (proxyIndex < proxies.length - 1) {
-                            loadVideo(originalUrl, proxyIndex + 1, forcedType);
+                            loadVideo(originalUrl, proxyIndex + 1, forcedType, triedCross);
                         } else {
-                            setStatus('播放失败：' + (type === 'ts' ? 'TS' : 'FLV') + ' 流不可用（' + errDetail + '）', 'error');
+                            crossRetry('hls');
                         }
                     });
                     return;
                 }
+                nativeMode = true;
                 video.src = url;
                 tryPlay();
                 return;
             }
 
+            nativeMode = true;
             video.src = url;
             tryPlay();
         }
@@ -820,23 +812,18 @@
             var items = allChannels();
             countEl.textContent = items.length;
 
-            var q = searchEl.value.trim().toLowerCase();
-            var visible = q ? items.filter(function (c) {
-                return c.name.toLowerCase().indexOf(q) !== -1 || c.url.toLowerCase().indexOf(q) !== -1;
-            }) : items;
-
             listEl.innerHTML = '';
-            if (!visible.length) {
+            if (!items.length) {
                 var empty = document.createElement('div');
                 empty.className = 'empty-state';
-                empty.textContent = q ? '没有找到匹配的频道' : '还没有频道\n点下方“添加直播源”开始';
+                empty.textContent = '还没有频道\n点下方“添加直播源”开始';
                 empty.style.whiteSpace = 'pre-line';
                 listEl.appendChild(empty);
                 return;
             }
 
             var frag = document.createDocumentFragment();
-            visible.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
+            items.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
             listEl.appendChild(frag);
 
             if (currentId) {
@@ -879,8 +866,6 @@
             switchChannel(findChannel(row.getAttribute('data-id')));
         });
 
-        searchEl.addEventListener('input', render);
-
         manageBtn.addEventListener('click', function () {
             manageMode = !manageMode;
             manageBtn.classList.toggle('on', manageMode);
@@ -897,6 +882,7 @@
             if (currentId) setStatus('缓冲中…', '');
         });
         video.addEventListener('error', function () {
+            if (!nativeMode) return;
             if (currentId) setStatus('播放出错，换一个频道试试', 'error');
         });
 
@@ -1174,4 +1160,5 @@
     });
     </script>
 </body>
-                    </html>
+</html>
+
