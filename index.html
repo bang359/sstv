@@ -82,6 +82,31 @@
             flex-shrink: 0;
         }
 
+        .search-wrap { position: relative; padding: 0 16px 12px; }
+        .search-wrap svg {
+            position: absolute;
+            left: 26px;
+            top: 50%;
+            transform: translateY(-50%);
+            margin-top: -6px;
+            color: var(--text-faint);
+            pointer-events: none;
+        }
+        .search-input {
+            width: 100%;
+            height: 36px;
+            background: var(--surface-2);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            color: var(--text);
+            font-size: 13px;
+            padding: 0 12px 0 34px;
+            outline: none;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .search-input::placeholder { color: var(--text-faint); }
+        .search-input:focus { border-color: var(--accent); background: #1a1f27; }
+
         .channel-list {
             flex: 1;
             min-height: 0;
@@ -245,6 +270,15 @@
             object-fit: contain;
             outline: none;
         }
+        #video-player[hidden] { display: none; }
+        .page-frame {
+            width: 100%;
+            height: 100%;
+            border: 0;
+            display: block;
+            background: #000;
+        }
+        .page-frame[hidden] { display: none; }
         .status-bar {
             display: flex;
             align-items: center;
@@ -426,6 +460,7 @@
                 border-top: 1px solid var(--line-soft);
             }
             .brand { padding: 12px 14px 10px; }
+            .search-wrap { padding: 0 14px 10px; }
             .channel-list { padding: 0 10px 10px; }
             .sidebar-foot { padding: 10px 14px 14px; }
         }
@@ -445,6 +480,14 @@
                 <span class="brand-sub">LIVE TV</span>
             </div>
             <span class="count-pill" id="channel-count">0</span>
+        </div>
+
+        <div class="search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M16 16l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <input class="search-input" id="channel-search" type="search" placeholder="搜索频道" autocomplete="off">
         </div>
 
         <div class="channel-list" id="channel-list"></div>
@@ -467,6 +510,7 @@
     <main class="player-wrap">
         <div class="stage">
             <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
+            <iframe id="page-frame" class="page-frame" hidden allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
         </div>
         <div class="status-bar" id="status-bar">
             <span class="status-dot"></span>
@@ -488,15 +532,23 @@
             <div class="modal-body">
                 <div id="pane-single">
                     <div class="field">
+                        <label for="f-kind">频道类型</label>
+                        <select id="f-kind">
+                            <option value="stream">直播流地址（m3u8 / flv / ts）</option>
+                            <option value="page">网页播放页（iframe 嵌入）</option>
+                        </select>
+                        <div class="hint">官方 H5 直播页带防盗链、网页播放器跑不通时，选“网页播放页”把整页嵌进来播放。</div>
+                    </div>
+                    <div class="field">
                         <label for="f-name">频道名称</label>
                         <input id="f-name" type="text" placeholder="例如：CCTV5 体育" autocomplete="off">
                     </div>
                     <div class="field">
-                        <label for="f-url">直播源地址</label>
+                        <label for="f-url" id="url-label">直播源地址</label>
                         <input id="f-url" type="url" placeholder="http://example.com/live/xxx.m3u8" autocomplete="off" spellcheck="false">
                         <div class="hint" id="url-hint">支持 m3u8 / flv / ts，粘贴后自动识别格式</div>
                     </div>
-                    <div class="field">
+                    <div class="field" id="type-field">
                         <label for="f-type">播放格式</label>
                         <select id="f-type">
                             <option value="auto">自动识别（推荐）</option>
@@ -530,28 +582,37 @@
     <script>
     document.addEventListener('DOMContentLoaded', function () {
         var video = document.getElementById('video-player');
+        var pageFrame = document.getElementById('page-frame');
         var statusBar = document.getElementById('status-bar');
         var statusText = document.getElementById('status-text');
         var listEl = document.getElementById('channel-list');
         var countEl = document.getElementById('channel-count');
+        var searchEl = document.getElementById('channel-search');
         var manageBtn = document.getElementById('btn-manage');
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
         var BUILTIN_CHANNELS = [
-            { id: 'b01', name: '松视1台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.m3u8' },
-            { id: 'b02', name: '松视2台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.m3u8' },
-            { id: 'b03', name: '松视3台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.m3u8' },
-            { id: 'b04', name: '惊艳', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.m3u8' },
-            { id: 'b05', name: '潘朵啦', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.m3u8' },
+            { id: 'b01', name: '松视1台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.ts' },
+            { id: 'b02', name: '松视2台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.ts' },
+            { id: 'b03', name: '松视3台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.ts' },
+            { id: 'b04', name: '惊艳', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.ts' },
+            { id: 'b05', name: '潘朵啦', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.ts' },
             { id: 'b06', name: '中天新闻', url: 'https://d2jc41c1shgcol.cloudfront.net/live/CtiNEWS1/playlist.m3u8' },
-            { id: 'b07', name: '凤凰中文', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.m3u8' },
-            { id: 'b08', name: '凤凰资讯', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.m3u8' },
-            { id: 'b09', name: '凤凰香港', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.m3u8' },
+            { id: 'b07', name: '凤凰中文', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv' },
+            { id: 'b08', name: '凤凰资讯', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv' },
+            { id: 'b09', name: '凤凰香港', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv' },
             { id: 'b10', name: '民视新闻', url: 'https://livedata.cloudokyo.cloud/hls/094041f3-7cb6-4dd1-a2e6-de1b1e6c8d29/hls_1080p/video.m3u8' },
             { id: 'b11', name: 'NTD', url: 'https://ntd02.akamaized.net/HD-NY/tracks-v3a1/mono.m3u8' },
             { id: 'b12', name: 'CCTV2', url: 'http://cfss.cc/cdn/dy/nuanxinnengl.flv' },
             { id: 'b13', name: 'CCTV13', url: 'http://cfss.cc/cdn/dy/cctv_video.flv' },
-            { id: 'b14', name: '浙江卫视', url: 'https://ali-xwl.cztv.com/live/channel011080Plxw.m3u8' }
+            { id: 'b14', name: '浙江卫视', url: 'https://ali-xwl.cztv.com/live/channel011080Plxw.m3u8' },
+            /* 湖北广电官方 H5 直播页：带 Referer 防盗链，直链在网页里播不了，改用 iframe 嵌入官方播放页 */
+            { id: 'p431', name: '湖北卫视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=431&sid=10008&customid=15&autostart=1', kind: 'page' },
+            { id: 'p432', name: '湖北经视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=432&sid=10008&customid=15&autostart=1', kind: 'page' },
+            { id: 'p433', name: '湖北综合', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=433&sid=10008&customid=15&autostart=1', kind: 'page' },
+            { id: 'p435', name: '湖北影视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=435&sid=10008&customid=15&autostart=1', kind: 'page' },
+            { id: 'p437', name: '湖北教育', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=437&sid=10008&customid=15&autostart=1', kind: 'page' },
+            { id: 'p438', name: '垄上频道', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=438&sid=10008&customid=15&autostart=1', kind: 'page' }
         ];
 
         /* ---------- 存储 ---------- */
@@ -579,7 +640,8 @@
                     id: typeof item.id === 'string' && item.id ? item.id : genId(),
                     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名频道',
                     url: item.url.trim(),
-                    type: typeof item.type === 'string' ? item.type : 'auto'
+                    type: typeof item.type === 'string' ? item.type : 'auto',
+                    kind: item.kind === 'page' ? 'page' : 'stream'
                 });
             });
             return out;
@@ -598,7 +660,6 @@
         var hls = null;
         var mpegtsPlayer = null;
         var mseSupported = !!window.MediaSource;
-        var nativeMode = false;
 
         function tryPlay() {
             var p = video.play();
@@ -633,7 +694,6 @@
         }
 
         function destroyPlayers() {
-            nativeMode = false;
             if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
             if (mpegtsPlayer) {
                 try { mpegtsPlayer.pause(); mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) {}
@@ -645,36 +705,22 @@
 
         var proxies = [
             function (u) { return u; },
+            function (u) { return 'https://gh-proxy.org/' + u; },
+            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); },
             function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
-            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); },
-            function (u) { return 'https://corsproxy.io/?url=' + encodeURIComponent(u); }
+            function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
         ];
 
-        function loadVideo(originalUrl, proxyIndex, forcedType, triedCross) {
+        function loadVideo(originalUrl, proxyIndex, forcedType) {
             if (typeof proxyIndex === 'undefined') proxyIndex = 0;
             destroyPlayers();
 
             var type = (forcedType && forcedType !== 'auto') ? forcedType : detectType(originalUrl);
-
-            /* HTTPS 页面里的 http 源会被浏览器直接拦截，跳过直连，省一次必然失败 */
-            var mixed = (location.protocol === 'https:' && /^http:\/\//i.test(originalUrl));
-            if (mixed && proxyIndex === 0) proxyIndex = 1;
-
-            /* m3u8 / ts / flv 认错格式时互相兜底再试一轮 */
-            function crossRetry(nextType) {
-                if (triedCross) {
-                    setStatus('播放失败：源已失效、需要防盗链头，或格式不被支持', 'error');
-                    return;
-                }
-                loadVideo(originalUrl, 0, nextType, true);
-            }
-
             var url = proxies[proxyIndex](originalUrl);
-            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' · ' + typeLabel(type) + ' …', '');
+            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' …', '');
 
             if (type === 'hls') {
                 if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                    nativeMode = true;
                     video.src = url;
                     tryPlay();
                     return;
@@ -687,10 +733,9 @@
                     hls.on(Hls.Events.ERROR, function (event, data) {
                         if (data.fatal) {
                             if (proxyIndex < proxies.length - 1) {
-                                loadVideo(originalUrl, proxyIndex + 1, forcedType, triedCross);
+                                loadVideo(originalUrl, proxyIndex + 1, forcedType);
                             } else {
-                                /* 有些源是裸 TS/FLV 却挂着 .m3u8 后缀，换内核再试 */
-                                crossRetry('ts');
+                                setStatus('播放失败：源已失效或需要防盗链头（HLS）', 'error');
                             }
                         }
                     });
@@ -723,20 +768,18 @@
                     tryPlay();
                     mpegtsPlayer.on(mpegts.Events.ERROR, function (errType, errDetail) {
                         if (proxyIndex < proxies.length - 1) {
-                            loadVideo(originalUrl, proxyIndex + 1, forcedType, triedCross);
+                            loadVideo(originalUrl, proxyIndex + 1, forcedType);
                         } else {
-                            crossRetry('hls');
+                            setStatus('播放失败：' + (type === 'ts' ? 'TS' : 'FLV') + ' 流不可用（' + errDetail + '）', 'error');
                         }
                     });
                     return;
                 }
-                nativeMode = true;
                 video.src = url;
                 tryPlay();
                 return;
             }
 
-            nativeMode = true;
             video.src = url;
             tryPlay();
         }
@@ -747,10 +790,10 @@
 
         function allChannels() {
             var out = BUILTIN_CHANNELS.map(function (c) {
-                return { id: c.id, name: c.name, url: c.url, type: 'auto', builtin: true };
+                return { id: c.id, name: c.name, url: c.url, type: 'auto', kind: c.kind || 'stream', builtin: true };
             });
             customChannels.forEach(function (c) {
-                out.push({ id: c.id, name: c.name, url: c.url, type: c.type || 'auto', builtin: false });
+                out.push({ id: c.id, name: c.name, url: c.url, type: c.type || 'auto', kind: c.kind || 'stream', builtin: false });
             });
             return out;
         }
@@ -777,12 +820,12 @@
                 if (ch.builtin) {
                     var tag = document.createElement('span');
                     tag.className = 'tag';
-                    tag.textContent = '内置';
+                    tag.textContent = ch.kind === 'page' ? '网页' : '内置';
                     row.appendChild(tag);
                 } else {
                     var tag2 = document.createElement('span');
                     tag2.className = 'tag';
-                    tag2.textContent = typeLabel(ch.type || 'auto');
+                    tag2.textContent = ch.kind === 'page' ? '网页' : typeLabel(ch.type || 'auto');
                     row.appendChild(tag2);
 
                     var acts = document.createElement('span');
@@ -812,18 +855,23 @@
             var items = allChannels();
             countEl.textContent = items.length;
 
+            var q = searchEl.value.trim().toLowerCase();
+            var visible = q ? items.filter(function (c) {
+                return c.name.toLowerCase().indexOf(q) !== -1 || c.url.toLowerCase().indexOf(q) !== -1;
+            }) : items;
+
             listEl.innerHTML = '';
-            if (!items.length) {
+            if (!visible.length) {
                 var empty = document.createElement('div');
                 empty.className = 'empty-state';
-                empty.textContent = '还没有频道\n点下方“添加直播源”开始';
+                empty.textContent = q ? '没有找到匹配的频道' : '还没有频道\n点下方“添加直播源”开始';
                 empty.style.whiteSpace = 'pre-line';
                 listEl.appendChild(empty);
                 return;
             }
 
             var frag = document.createDocumentFragment();
-            items.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
+            visible.forEach(function (ch) { frag.appendChild(buildRow(ch)); });
             listEl.appendChild(frag);
 
             if (currentId) {
@@ -840,7 +888,27 @@
             for (var i = 0; i < nodes.length; i++) {
                 nodes[i].classList.toggle('active', nodes[i].getAttribute('data-id') === ch.id);
             }
+            if (ch.kind === 'page') { showPageChannel(ch); return; }
+            stopPageChannel();
+            video.hidden = false;
             loadVideo(ch.url, 0, ch.type);
+        }
+
+        /* 网页频道：嵌入官方播放页，页面自己处理防盗链，比直链更稳 */
+        function showPageChannel(ch) {
+            destroyPlayers();
+            video.hidden = true;
+            pageFrame.hidden = false;
+            if (pageFrame.getAttribute('src') !== ch.url) pageFrame.setAttribute('src', ch.url);
+            setStatus('正在播放：' + ch.name + '（网页嵌入，若画面未开始请点击画面）', 'ok');
+        }
+
+        /* 切回直链频道时务必清掉 iframe，否则后台继续出声 */
+        function stopPageChannel() {
+            if (!pageFrame.hidden) {
+                pageFrame.hidden = true;
+                pageFrame.removeAttribute('src');
+            }
         }
 
         listEl.addEventListener('click', function (e) {
@@ -866,6 +934,8 @@
             switchChannel(findChannel(row.getAttribute('data-id')));
         });
 
+        searchEl.addEventListener('input', render);
+
         manageBtn.addEventListener('click', function () {
             manageMode = !manageMode;
             manageBtn.classList.toggle('on', manageMode);
@@ -882,7 +952,6 @@
             if (currentId) setStatus('缓冲中…', '');
         });
         video.addEventListener('error', function () {
-            if (!nativeMode) return;
             if (currentId) setStatus('播放出错，换一个频道试试', 'error');
         });
 
@@ -897,6 +966,9 @@
         var nameInput = document.getElementById('f-name');
         var urlInput = document.getElementById('f-url');
         var typeSelect = document.getElementById('f-type');
+        var kindSelect = document.getElementById('f-kind');
+        var typeField = document.getElementById('type-field');
+        var urlLabel = document.getElementById('url-label');
         var batchInput = document.getElementById('f-batch');
         var errEl = document.getElementById('modal-error');
         var urlHint = document.getElementById('url-hint');
@@ -920,8 +992,9 @@
             nameInput.value = '';
             urlInput.value = '';
             typeSelect.value = 'auto';
+            kindSelect.value = 'stream';
             batchInput.value = '';
-            urlHint.textContent = '支持 m3u8 / flv / ts，粘贴后自动识别格式';
+            setKindUI();
             setModalMode(batch ? 'batch' : 'single');
             mask.hidden = false;
             if (batch) { batchInput.focus(); } else { nameInput.focus(); }
@@ -936,11 +1009,23 @@
             nameInput.value = ch.name;
             urlInput.value = ch.url;
             typeSelect.value = ch.type || 'auto';
-            updateUrlHint();
+            kindSelect.value = ch.kind === 'page' ? 'page' : 'stream';
+            setKindUI();
             setModalMode('single');
             mask.hidden = false;
             nameInput.focus();
             nameInput.select();
+        }
+
+        /* 网页频道与直链频道的字段差异 */
+        function setKindUI() {
+            var isPage = kindSelect.value === 'page';
+            typeField.hidden = isPage;
+            urlLabel.textContent = isPage ? '网页播放页地址' : '直播源地址';
+            urlInput.placeholder = isPage
+                ? 'https://example.com/live/player?id=1'
+                : 'http://example.com/live/xxx.m3u8';
+            updateUrlHint();
         }
 
         function closeModal() {
@@ -950,6 +1035,10 @@
 
         function updateUrlHint() {
             var url = urlInput.value.trim();
+            if (kindSelect.value === 'page') {
+                urlHint.textContent = '把整个网页嵌进播放区，由官方页面自己取流，适合带防盗链的官方直播页';
+                return;
+            }
             if (!url) {
                 urlHint.textContent = '支持 m3u8 / flv / ts，粘贴后自动识别格式';
                 return;
@@ -963,6 +1052,7 @@
 
         urlInput.addEventListener('input', updateUrlHint);
         typeSelect.addEventListener('change', updateUrlHint);
+        kindSelect.addEventListener('change', setKindUI);
 
         document.getElementById('btn-add').addEventListener('click', function () { openAdd(false); });
         document.getElementById('btn-close').addEventListener('click', closeModal);
@@ -1001,7 +1091,8 @@
                 name = guess.replace(/\.[a-z0-9]+$/i, '') || ('频道' + (customChannels.length + 1));
             }
 
-            var type = typeSelect.value || 'auto';
+            var type = kindSelect.value === 'page' ? 'auto' : (typeSelect.value || 'auto');
+            var kind = kindSelect.value === 'page' ? 'page' : 'stream';
 
             if (editingId) {
                 for (var i = 0; i < customChannels.length; i++) {
@@ -1009,6 +1100,7 @@
                         customChannels[i].name = name;
                         customChannels[i].url = url;
                         customChannels[i].type = type;
+                        customChannels[i].kind = kind;
                         break;
                     }
                 }
@@ -1021,7 +1113,7 @@
             }
 
             var id = genId();
-            customChannels.push({ id: id, name: name, url: url, type: type });
+            customChannels.push({ id: id, name: name, url: url, type: type, kind: kind });
             persist();
             closeModal();
             render();
@@ -1113,6 +1205,7 @@
             if (currentId === id) {
                 currentId = null;
                 destroyPlayers();
+                stopPageChannel();
                 setStatus('频道已删除，请重新选择', '');
             }
             render();
@@ -1123,7 +1216,9 @@
         document.getElementById('btn-export').addEventListener('click', function () {
             var list = allChannels();
             var lines = ['#EXTM3U'];
+            var pageCount = 0;
             list.forEach(function (c) {
+                if (c.kind === 'page') { pageCount++; return; }
                 lines.push('#EXTINF:-1 tvg-name="' + c.name.replace(/"/g, '') + '",' + c.name);
                 lines.push(c.url);
             });
@@ -1137,7 +1232,9 @@
             a.click();
             document.body.removeChild(a);
             setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-            toast('已导出 ' + list.length + ' 个频道');
+            var msg = '已导出 ' + (list.length - pageCount) + ' 个频道';
+            if (pageCount) msg += '（网页频道无法导出）';
+            toast(msg);
         });
 
         /* ---------- 轻提示 ---------- */
@@ -1161,4 +1258,3 @@
     </script>
 </body>
 </html>
-
