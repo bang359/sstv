@@ -556,29 +556,77 @@
         var manageBtn = document.getElementById('btn-manage');
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
-        var BUILTIN_CHANNELS = [
-            { id: 'b01', name: '松视1台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/88.ts' },
-            { id: 'b02', name: '松视2台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/89.ts' },
-            { id: 'b03', name: '松视3台', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/90.ts' },
-            { id: 'b04', name: '惊艳', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/85.ts' },
-            { id: 'b05', name: '潘朵啦', url: 'http://15.204.105.50:25461/live/G2s9zK2n9m/xDtwVfWM8T/86.ts' },
-            { id: 'b06', name: '中天新闻', url: 'https://d2jc41c1shgcol.cloudfront.net/live/CtiNEWS1/playlist.m3u8' },
-            { id: 'b07', name: '凤凰中文', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pcc72.flv' },
-            { id: 'b08', name: '凤凰资讯', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv' },
-            { id: 'b09', name: '凤凰香港', url: 'http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv' },
-            { id: 'b10', name: '民视新闻', url: 'https://livedata.cloudokyo.cloud/hls/094041f3-7cb6-4dd1-a2e6-de1b1e6c8d29/hls_1080p/video.m3u8' },
-            { id: 'b11', name: 'NTD', url: 'https://ntd02.akamaized.net/HD-NY/tracks-v3a1/mono.m3u8' },
-            { id: 'b12', name: 'CCTV2', url: 'http://cfss.cc/cdn/dy/nuanxinnengl.flv' },
-            { id: 'b13', name: 'CCTV13', url: 'http://cfss.cc/cdn/dy/cctv_video.flv' },
-            { id: 'b14', name: '浙江卫视', url: 'https://ali-xwl.cztv.com/live/channel011080Plxw.m3u8' },
-            /* 湖北广电官方 H5 直播页：带 Referer 防盗链，直链在网页里播不了，改用 iframe 嵌入官方播放页 */
-            { id: 'p431', name: '湖北卫视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=431&sid=10008&customid=15&autostart=1', kind: 'page' },
-            { id: 'p432', name: '湖北经视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=432&sid=10008&customid=15&autostart=1', kind: 'page' },
-            { id: 'p433', name: '湖北综合', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=433&sid=10008&customid=15&autostart=1', kind: 'page' },
-            { id: 'p435', name: '湖北影视', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=435&sid=10008&customid=15&autostart=1', kind: 'page' },
-            { id: 'p437', name: '湖北教育', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=437&sid=10008&customid=15&autostart=1', kind: 'page' },
-            { id: 'p438', name: '垄上频道', url: 'https://app.cjyun.org.cn/video/videojs/index?site_id=10008&live_type=1&id=438&sid=10008&customid=15&autostart=1', kind: 'page' }
+        /* 内置频道改为从 sstv.txt 读取：以后增删频道只改 txt，不用动本文件 */
+        var BUILTIN_CHANNELS = [];
+        var BUILTIN_SOURCE = [
+            'https://gh-proxy.org/https://github.com/bang359/sstv/blob/main/sstv.txt',
+            'https://gh-proxy.org/https://raw.githubusercontent.com/bang359/sstv/main/sstv.txt',
+            'https://raw.githubusercontent.com/bang359/sstv/main/sstv.txt',
+            './sstv.txt'
         ];
+
+        /* 解析 txt：支持「名称,地址」「名称 地址」「只写地址」，也兼容 #EXTINF 的 m3u 文本 */
+        function parseChannelText(text) {
+            var out = [];
+            var pendingName = '';
+            String(text || '').split(/\r?\n/).forEach(function (raw) {
+                var line = raw.trim();
+                if (!line) return;
+                if (line.charAt(0) === '#') {
+                    var m = line.match(/^#EXTINF:[^,]*,?(.*)$/i);
+                    if (m) pendingName = m[1].trim();
+                    return;
+                }
+                var name = '';
+                var url = '';
+                var at = line.search(/[a-z]+:\/\//i);
+                if (at > 0) {
+                    name = line.slice(0, at).replace(/[\s,|;]+$/, '').trim();
+                    url = line.slice(at).trim();
+                } else if (at === 0) {
+                    url = line.trim();
+                } else {
+                    return;
+                }
+                url = url.replace(/[\s,;|]+$/, '');
+                if (!/^(https?|rtmp|rtsp|rtp):\/\//i.test(url)) return;
+                if (!name) name = pendingName;
+                pendingName = '';
+                if (!name) name = '频道' + (out.length + 1);
+                var no = out.length + 1;
+                out.push({ id: 'b' + (no < 10 ? '0' + no : no), name: name, url: url });
+            });
+            return out;
+        }
+
+        /* 依次尝试代理、raw、本地同目录文件，任一成功即用 */
+        function loadBuiltinChannels(done) {
+            var i = 0;
+            function next() {
+                if (i >= BUILTIN_SOURCE.length) { done(false); return; }
+                var src = BUILTIN_SOURCE[i++];
+                setStatus('正在加载频道列表…', '');
+                var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 9000) : null;
+                fetch(src, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+                    .then(function (r) {
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        return r.text();
+                    })
+                    .then(function (txt) {
+                        if (timer) clearTimeout(timer);
+                        var list = parseChannelText(txt);
+                        if (!list.length) throw new Error('没解析到频道');
+                        BUILTIN_CHANNELS = list;
+                        done(true);
+                    })
+                    .catch(function () {
+                        if (timer) clearTimeout(timer);
+                        next();
+                    });
+            }
+            next();
+        }
 
         /* ---------- 存储 ---------- */
         var STORE_CUSTOM = 'sstv.custom.channels.v1';
@@ -1206,12 +1254,18 @@
         }
 
         /* ---------- 启动 ---------- */
-        render();
-
-        var lastId = readStore(STORE_LAST);
-        var startCh = lastId ? findChannel(lastId) : null;
-        if (!startCh) startCh = allChannels()[0] || null;
-        if (startCh) switchChannel(startCh);
+        loadBuiltinChannels(function (ok) {
+            render();
+            var lastId = readStore(STORE_LAST);
+            var startCh = lastId ? findChannel(lastId) : null;
+            if (!startCh) startCh = allChannels()[0] || null;
+            if (startCh) {
+                switchChannel(startCh);
+            } else {
+                setStatus(ok ? '频道列表为空，点左下角“添加直播源”添加频道'
+                             : '频道列表加载失败，请检查网络，或点左下角“添加直播源”手动添加', 'error');
+            }
+        });
     });
     </script>
 </body>
