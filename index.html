@@ -670,10 +670,24 @@
         }
 
         /* ---------- 播放内核：HLS 策略对齐 tvlive.app ---------- */
-        video.volume = 0.5;
+        var DEFAULT_VOLUME = 0.5;
+        var volumeUnlocked = false;
+        try {
+            var savedVolume = parseFloat(localStorage.getItem('sstv.volume.v1'));
+            if (isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
+                video.volume = savedVolume;
+            } else {
+                video.volume = DEFAULT_VOLUME;
+            }
+        } catch (e) {
+            video.volume = DEFAULT_VOLUME;
+        }
+        video.autoplay = true;
         var hls = null;
         var mpegtsPlayer = null;
         var nativeErrorHandler = null;
+        var hlsFetchAbort = null;
+        var hlsObjectUrl = null;
         var mseSupported = !!window.MediaSource;
         var playToken = 0;
 
@@ -719,20 +733,47 @@
         };
         window.__msHlsRetryCfg = HLS_RETRY_CFG;
 
+        function applyPreferredVolume() {
+            var target = DEFAULT_VOLUME;
+            try {
+                var savedVolume = parseFloat(localStorage.getItem('sstv.volume.v1'));
+                if (isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) target = savedVolume;
+            } catch (e) {}
+            video.volume = target;
+            if (volumeUnlocked) video.muted = false;
+        }
+
         function tryPlay() {
+            applyPreferredVolume();
             var p = video.play();
             if (p && typeof p.then === 'function') {
-                p.catch(function () { setStatus('点击页面任意位置开始播放', ''); });
+                p.catch(function () {
+                    /* 浏览器禁止带声自动播放时，先静音播放；用户首次点击后恢复 50% 音量。 */
+                    video.muted = true;
+                    video.play().catch(function () {
+                        setStatus('点击页面任意位置开始播放', '');
+                    });
+                });
             }
         }
 
         function unlockOnGesture() {
+            volumeUnlocked = true;
+            video.muted = false;
+            applyPreferredVolume();
             if (video.paused) { video.play().catch(function () {}); }
             document.removeEventListener('click', unlockOnGesture);
             document.removeEventListener('touchstart', unlockOnGesture);
         }
         document.addEventListener('click', unlockOnGesture);
         document.addEventListener('touchstart', unlockOnGesture);
+        video.addEventListener('volumechange', function () {
+            try {
+                if (!video.muted && video.volume >= 0 && video.volume <= 1) {
+                    localStorage.setItem('sstv.volume.v1', String(video.volume));
+                }
+            } catch (e) {}
+        });
 
         function detectType(url) {
             var u = String(url || '').toLowerCase().split('?')[0];
@@ -744,6 +785,37 @@
 
         function typeLabel(t) {
             return { hls: 'HLS / m3u8', flv: 'FLV', ts: 'MPEG-TS', native: '原生直连', auto: '自动识别' }[t] || '自动识别';
+        }
+
+        /* Chromium/Edge 的 canPlayType 可能返回 maybe，但并不代表其原生 <video> 能播 HLS。
+           只有 Apple 设备的 Safari，或 hls.js/MSE 不可用时，才优先走原生 HLS。 */
+        function isAppleNativeHlsBrowser() {
+            var ua = navigator.userAgent || '';
+            var ios = /iPad|iPhone|iPod/i.test(ua) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            var safari = /^((?!chrome|android|crios|fxios|edg).)*safari/i.test(ua);
+            return (ios || safari) && !!video.canPlayType('application/vnd.apple.mpegurl');
+        }
+
+        /* 代理转发 m3u8 后，相对分片和密钥可能不再指向原服务器；
+           这里把所有媒体 URI 解析为原始绝对地址，再重新套当前代理。 */
+        function rewriteHlsPlaylist(text, originalUrl, proxyFn) {
+            return String(text || '').split(/\r?\n/).map(function (line) {
+                if (!line || line.charAt(0) === '#') {
+                    return line.replace(/URI="([^"]+)"/gi, function (whole, uri) {
+                        try {
+                            return 'URI="' + proxyFn(new URL(uri, originalUrl).href) + '"';
+                        } catch (e) {
+                            return whole;
+                        }
+                    });
+                }
+                try {
+                    return proxyFn(new URL(line.trim(), originalUrl).href);
+                } catch (e) {
+                    return line;
+                }
+            }).join('\n');
         }
 
         function setStatus(msg, kind) {
@@ -760,6 +832,14 @@
 
         function destroyPlayers() {
             playToken++;
+            if (hlsFetchAbort) {
+                try { hlsFetchAbort.abort(); } catch (e) {}
+                hlsFetchAbort = null;
+            }
+            if (hlsObjectUrl) {
+                try { URL.revokeObjectURL(hlsObjectUrl); } catch (e) {}
+                hlsObjectUrl = null;
+            }
             if (hls) {
                 try { hls.destroy(); } catch (e) {}
                 hls = null;
@@ -819,7 +899,11 @@
                     setStatus('当前线路失败，切换到代理' + (proxyIndex + 1) + '…', '');
                     loadVideo(originalUrl, proxyIndex + 1, forcedType);
                 } else {
-                    setStatus('播放失败：' + (reason || '源已失效、需要防盗链头，或当前浏览器不支持该编码/格式'), 'error');
+                    var finalReason = reason || '源已失效、需要防盗链头，或当前浏览器不支持该编码/格式';
+                    if (location.protocol === 'https:' && /^http:/i.test(originalUrl)) {
+                        finalReason = 'HTTPS 页面不能直接加载 HTTP 直播流（混合内容限制），且当前公共代理未能转发；请改用 HTTPS 源、自建 HTTPS 代理或带 HTTPS 反向代理的直播地址';
+                    }
+                    setStatus('播放失败：' + finalReason, 'error');
                 }
             }
 
@@ -837,60 +921,82 @@
                 tryPlay();
             }
 
+            function startHls(sourceUrl) {
+                var networkRetries = 0;
+                var mediaRetries = 0;
+                hls = new Hls(Object.assign({}, window.__msHlsRetryCfg || HLS_RETRY_CFG));
+
+                hls.on(Hls.Events.MANIFEST_PARSED, function () {
+                    if (myToken === playToken) tryPlay();
+                });
+
+                hls.on(Hls.Events.ERROR, function (event, data) {
+                    if (myToken !== playToken || !data || !data.fatal) return;
+
+                    var codecText = currentHlsCodec(hls) + ' ' + String(data.details || '');
+                    var unsupported = unsupportedCodecName(codecText);
+                    var codecRelated = /CODEC|MANIFEST_INCOMPATIBLE_CODECS|BUFFER_ADD_CODEC/i.test(String(data.details || ''));
+
+                    if (unsupported && (codecRelated || data.type === Hls.ErrorTypes.MEDIA_ERROR)) {
+                        setStatus('播放失败：' + unsupported + ' 编码可能未被当前浏览器硬解，可换 Chrome/Edge 或支持该编码的设备', 'error');
+                        return;
+                    }
+
+                    /* 网络错误：最多主动续传 2 次，避免一报错就切代理 */
+                    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+                        networkRetries++;
+                        setStatus('网络抖动，正在重试 HLS（' + networkRetries + '/2）…', '');
+                        try { hls.startLoad(); } catch (e) {}
+                        return;
+                    }
+
+                    /* 媒体错误：最多恢复 2 次，和 tvlive.app P2P 路径的处理思路一致 */
+                    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+                        mediaRetries++;
+                        setStatus('媒体缓冲异常，正在恢复（' + mediaRetries + '/2）…', '');
+                        try { hls.recoverMediaError(); } catch (e) {}
+                        return;
+                    }
+
+                    try { hls.stopLoad(); } catch (e) {}
+                    fallbackOrFail('HLS 源不可用（' + (data.details || data.type || '未知错误') + '）');
+                });
+
+                hls.loadSource(sourceUrl);
+                hls.attachMedia(video);
+            }
+
             if (type === 'hls') {
-                /* Safari / iOS 原生 HLS 回退，和 tvlive.app 的分支一致 */
-                if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                var nativeHls = isAppleNativeHlsBrowser() || !(window.Hls && Hls.isSupported());
+                if (nativeHls) {
                     playNative();
                     return;
                 }
 
-                if (window.Hls && Hls.isSupported()) {
-                    var networkRetries = 0;
-                    var mediaRetries = 0;
-                    hls = new Hls(Object.assign({}, window.__msHlsRetryCfg || HLS_RETRY_CFG));
-
-                    hls.on(Hls.Events.MANIFEST_PARSED, function () {
-                        if (myToken === playToken) tryPlay();
-                    });
-
-                    hls.on(Hls.Events.ERROR, function (event, data) {
-                        if (myToken !== playToken || !data || !data.fatal) return;
-
-                        var codecText = currentHlsCodec(hls) + ' ' + String(data.details || '');
-                        var unsupported = unsupportedCodecName(codecText);
-                        var codecRelated = /CODEC|MANIFEST_INCOMPATIBLE_CODECS|BUFFER_ADD_CODEC/i.test(String(data.details || ''));
-
-                        if (unsupported && (codecRelated || data.type === Hls.ErrorTypes.MEDIA_ERROR)) {
-                            setStatus('播放失败：' + unsupported + ' 编码可能未被当前浏览器硬解，可换 Chrome/Edge 或支持该编码的设备', 'error');
-                            return;
-                        }
-
-                        /* 网络错误：最多主动续传 2 次，避免一报错就切代理 */
-                        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
-                            networkRetries++;
-                            setStatus('网络抖动，正在重试 HLS（' + networkRetries + '/2）…', '');
-                            try { hls.startLoad(); } catch (e) {}
-                            return;
-                        }
-
-                        /* 媒体错误：最多恢复 2 次，和 tvlive.app P2P 路径的处理思路一致 */
-                        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
-                            mediaRetries++;
-                            setStatus('媒体缓冲异常，正在恢复（' + mediaRetries + '/2）…', '');
-                            try { hls.recoverMediaError(); } catch (e) {}
-                            return;
-                        }
-
-                        try { hls.stopLoad(); } catch (e) {}
-                        fallbackOrFail('HLS 源不可用（' + (data.details || data.type || '未知错误') + '）');
-                    });
-
-                    hls.loadSource(url);
-                    hls.attachMedia(video);
+                if (proxyIndex === 0) {
+                    startHls(url);
                     return;
                 }
 
-                setStatus('当前浏览器不支持 HLS 播放', 'error');
+                /* 代理线路需要先取回 m3u8，把分片/密钥地址重新套代理，避免相对路径丢代理前缀。 */
+                hlsFetchAbort = ('AbortController' in window) ? new AbortController() : null;
+                setStatus('正在通过代理解析 HLS 清单…', '');
+                fetch(url, hlsFetchAbort ? { signal: hlsFetchAbort.signal } : undefined)
+                    .then(function (resp) {
+                        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                        return resp.text();
+                    })
+                    .then(function (text) {
+                        if (myToken !== playToken) return;
+                        if (!text || text.indexOf('#EXTM3U') === -1) throw new Error('返回内容不是 m3u8');
+                        var rewritten = rewriteHlsPlaylist(text, originalUrl, proxies[proxyIndex]);
+                        hlsObjectUrl = URL.createObjectURL(new Blob([rewritten], { type: 'application/vnd.apple.mpegurl' }));
+                        startHls(hlsObjectUrl);
+                    })
+                    .catch(function (err) {
+                        if (myToken !== playToken || (err && err.name === 'AbortError')) return;
+                        fallbackOrFail('代理 HLS 清单解析失败（' + ((err && err.message) || '未知错误') + '）');
+                    });
                 return;
             }
 
