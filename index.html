@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -5,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>彩虹频道</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%232f6df6'/%3E%3Cpath d='M30 36h40M30 51h40M30 66h24' stroke='%23fff' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E">
-    <!-- 播放内核：hls.js 处理 m3u8；mpegts.js 处理 flv / ts -->
+    <!-- 播放内核：HLS 重试/恢复策略对齐 tvlive.app；mpegts.js 继续处理 flv / ts -->
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
     <style>
@@ -668,11 +669,55 @@
             }
         }
 
-        /* ---------- 播放内核（沿用原有回退逻辑） ---------- */
+        /* ---------- 播放内核：HLS 策略对齐 tvlive.app ---------- */
         video.volume = 0.5;
         var hls = null;
         var mpegtsPlayer = null;
+        var nativeErrorHandler = null;
         var mseSupported = !!window.MediaSource;
+        var playToken = 0;
+
+        /* tvlive.app 的普通 HLS 播放参数：关闭 Worker、低延迟模式，保留分片/清单重试 */
+        var HLS_RETRY_CFG = {
+            enableWorker: false,
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            liveSyncDurationCount: 3,
+            maxBufferHole: 2,
+            fragLoadPolicy: {
+                default: {
+                    maxTimeToFirstByteMs: 8000,
+                    maxLoadTimeMs: 20000,
+                    timeoutRetry: {
+                        maxNumRetry: 1,
+                        retryDelayMs: 1000,
+                        maxRetryDelayMs: 2000
+                    },
+                    errorRetry: {
+                        maxNumRetry: 2,
+                        retryDelayMs: 800,
+                        maxRetryDelayMs: 2000
+                    }
+                }
+            },
+            manifestLoadPolicy: {
+                default: {
+                    maxTimeToFirstByteMs: 8000,
+                    maxLoadTimeMs: 10000,
+                    timeoutRetry: {
+                        maxNumRetry: 1,
+                        retryDelayMs: 1000,
+                        maxRetryDelayMs: 2000
+                    },
+                    errorRetry: {
+                        maxNumRetry: 2,
+                        retryDelayMs: 800,
+                        maxRetryDelayMs: 2000
+                    }
+                }
+            }
+        };
+        window.__msHlsRetryCfg = HLS_RETRY_CFG;
 
         function tryPlay() {
             var p = video.play();
@@ -706,14 +751,32 @@
             statusBar.className = 'status-bar' + (kind ? ' ' + kind : '');
         }
 
+        function clearNativeError() {
+            if (nativeErrorHandler) {
+                video.removeEventListener('error', nativeErrorHandler);
+                nativeErrorHandler = null;
+            }
+        }
+
         function destroyPlayers() {
-            if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+            playToken++;
+            if (hls) {
+                try { hls.destroy(); } catch (e) {}
+                hls = null;
+            }
             if (mpegtsPlayer) {
-                try { mpegtsPlayer.pause(); mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) {}
+                try {
+                    mpegtsPlayer.pause();
+                    mpegtsPlayer.unload();
+                    mpegtsPlayer.detachMediaElement();
+                    mpegtsPlayer.destroy();
+                } catch (e) {}
                 mpegtsPlayer = null;
             }
+            clearNativeError();
             video.removeAttribute('src');
-            video.load();
+            video.dataset.playback = '';
+            try { video.load(); } catch (e) {}
         }
 
         var proxies = [
@@ -724,36 +787,109 @@
             function (u) { return 'https://api.codetabs.com/v1/proxy/?quest=' + encodeURIComponent(u); }
         ];
 
+        function currentHlsCodec(player) {
+            try {
+                var level = player.levels && player.levels[player.currentLevel >= 0 ? player.currentLevel : 0];
+                return level && level.videoCodec ? String(level.videoCodec) : '';
+            } catch (e) {
+                return '';
+            }
+        }
+
+        function unsupportedCodecName(text) {
+            var s = String(text || '').toLowerCase();
+            if (s.indexOf('hev') !== -1 || s.indexOf('hvc') !== -1 || s.indexOf('h265') !== -1) return 'HEVC/H.265';
+            if (s.indexOf('av01') !== -1 || s.indexOf('av1') !== -1) return 'AV1';
+            return '';
+        }
+
         function loadVideo(originalUrl, proxyIndex, forcedType) {
             if (typeof proxyIndex === 'undefined') proxyIndex = 0;
             destroyPlayers();
 
+            var myToken = playToken;
             var type = (forcedType && forcedType !== 'auto') ? forcedType : detectType(originalUrl);
             var url = proxies[proxyIndex](originalUrl);
-            setStatus('正在加载：' + (proxyIndex === 0 ? '直连' : '代理' + proxyIndex) + ' …', '');
+            var proxyLabel = proxyIndex === 0 ? '直连' : ('代理' + proxyIndex);
+            setStatus('正在加载：' + proxyLabel + ' …', '');
+
+            function fallbackOrFail(reason) {
+                if (myToken !== playToken) return;
+                if (proxyIndex < proxies.length - 1) {
+                    setStatus('当前线路失败，切换到代理' + (proxyIndex + 1) + '…', '');
+                    loadVideo(originalUrl, proxyIndex + 1, forcedType);
+                } else {
+                    setStatus('播放失败：' + (reason || '源已失效、需要防盗链头，或当前浏览器不支持该编码/格式'), 'error');
+                }
+            }
+
+            function playNative() {
+                if (myToken !== playToken) return;
+                clearNativeError();
+                video.dataset.playback = 'native';
+                nativeErrorHandler = function () {
+                    if (myToken !== playToken) return;
+                    clearNativeError();
+                    fallbackOrFail('原生播放失败（HTTP 混合内容、防盗链或媒体格式不兼容）');
+                };
+                video.addEventListener('error', nativeErrorHandler);
+                video.src = url;
+                tryPlay();
+            }
 
             if (type === 'hls') {
+                /* Safari / iOS 原生 HLS 回退，和 tvlive.app 的分支一致 */
                 if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                    video.src = url;
-                    tryPlay();
+                    playNative();
                     return;
                 }
+
                 if (window.Hls && Hls.isSupported()) {
-                    hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+                    var networkRetries = 0;
+                    var mediaRetries = 0;
+                    hls = new Hls(Object.assign({}, window.__msHlsRetryCfg || HLS_RETRY_CFG));
+
+                    hls.on(Hls.Events.MANIFEST_PARSED, function () {
+                        if (myToken === playToken) tryPlay();
+                    });
+
+                    hls.on(Hls.Events.ERROR, function (event, data) {
+                        if (myToken !== playToken || !data || !data.fatal) return;
+
+                        var codecText = currentHlsCodec(hls) + ' ' + String(data.details || '');
+                        var unsupported = unsupportedCodecName(codecText);
+                        var codecRelated = /CODEC|MANIFEST_INCOMPATIBLE_CODECS|BUFFER_ADD_CODEC/i.test(String(data.details || ''));
+
+                        if (unsupported && (codecRelated || data.type === Hls.ErrorTypes.MEDIA_ERROR)) {
+                            setStatus('播放失败：' + unsupported + ' 编码可能未被当前浏览器硬解，可换 Chrome/Edge 或支持该编码的设备', 'error');
+                            return;
+                        }
+
+                        /* 网络错误：最多主动续传 2 次，避免一报错就切代理 */
+                        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+                            networkRetries++;
+                            setStatus('网络抖动，正在重试 HLS（' + networkRetries + '/2）…', '');
+                            try { hls.startLoad(); } catch (e) {}
+                            return;
+                        }
+
+                        /* 媒体错误：最多恢复 2 次，和 tvlive.app P2P 路径的处理思路一致 */
+                        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+                            mediaRetries++;
+                            setStatus('媒体缓冲异常，正在恢复（' + mediaRetries + '/2）…', '');
+                            try { hls.recoverMediaError(); } catch (e) {}
+                            return;
+                        }
+
+                        try { hls.stopLoad(); } catch (e) {}
+                        fallbackOrFail('HLS 源不可用（' + (data.details || data.type || '未知错误') + '）');
+                    });
+
                     hls.loadSource(url);
                     hls.attachMedia(video);
-                    hls.on(Hls.Events.MANIFEST_PARSED, function () { tryPlay(); });
-                    hls.on(Hls.Events.ERROR, function (event, data) {
-                        if (data.fatal) {
-                            if (proxyIndex < proxies.length - 1) {
-                                loadVideo(originalUrl, proxyIndex + 1, forcedType);
-                            } else {
-                                setStatus('播放失败：源已失效或需要防盗链头（HLS）', 'error');
-                            }
-                        }
-                    });
                     return;
                 }
+
                 setStatus('当前浏览器不支持 HLS 播放', 'error');
                 return;
             }
@@ -780,21 +916,17 @@
                     mpegtsPlayer.load();
                     tryPlay();
                     mpegtsPlayer.on(mpegts.Events.ERROR, function (errType, errDetail) {
-                        if (proxyIndex < proxies.length - 1) {
-                            loadVideo(originalUrl, proxyIndex + 1, forcedType);
-                        } else {
-                            setStatus('播放失败：' + (type === 'ts' ? 'TS' : 'FLV') + ' 流不可用（' + errDetail + '）', 'error');
-                        }
+                        if (myToken !== playToken) return;
+                        fallbackOrFail((type === 'ts' ? 'TS' : 'FLV') + ' 流不可用（' + errDetail + '）');
                     });
                     return;
                 }
-                video.src = url;
-                tryPlay();
+
+                playNative();
                 return;
             }
 
-            video.src = url;
-            tryPlay();
+            playNative();
         }
 
         /* ---------- 列表渲染 ---------- */
@@ -958,7 +1090,10 @@
             if (currentId) setStatus('缓冲中…', '');
         });
         video.addEventListener('error', function () {
-            if (currentId) setStatus('播放出错，换一个频道试试', 'error');
+            /* 原生回退的错误由 loadVideo 内的专用处理器负责代理切换 */
+            if (currentId && !hls && !mpegtsPlayer && !nativeErrorHandler) {
+                setStatus('播放出错，换一个频道试试', 'error');
+            }
         });
 
         /* ---------- 弹窗 ---------- */
