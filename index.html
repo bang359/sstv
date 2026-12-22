@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -672,16 +671,7 @@
         /* ---------- 播放内核：HLS 策略对齐 tvlive.app ---------- */
         var DEFAULT_VOLUME = 0.5;
         var volumeUnlocked = false;
-        try {
-            var savedVolume = parseFloat(localStorage.getItem('sstv.volume.v1'));
-            if (isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
-                video.volume = savedVolume;
-            } else {
-                video.volume = DEFAULT_VOLUME;
-            }
-        } catch (e) {
-            video.volume = DEFAULT_VOLUME;
-        }
+        video.volume = DEFAULT_VOLUME;
         video.autoplay = true;
         var hls = null;
         var mpegtsPlayer = null;
@@ -734,12 +724,7 @@
         window.__msHlsRetryCfg = HLS_RETRY_CFG;
 
         function applyPreferredVolume() {
-            var target = DEFAULT_VOLUME;
-            try {
-                var savedVolume = parseFloat(localStorage.getItem('sstv.volume.v1'));
-                if (isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) target = savedVolume;
-            } catch (e) {}
-            video.volume = target;
+            video.volume = DEFAULT_VOLUME;
             if (volumeUnlocked) video.muted = false;
         }
 
@@ -767,13 +752,6 @@
         }
         document.addEventListener('click', unlockOnGesture);
         document.addEventListener('touchstart', unlockOnGesture);
-        video.addEventListener('volumechange', function () {
-            try {
-                if (!video.muted && video.volume >= 0 && video.volume <= 1) {
-                    localStorage.setItem('sstv.volume.v1', String(video.volume));
-                }
-            } catch (e) {}
-        });
 
         function detectType(url) {
             var u = String(url || '').toLowerCase().split('?')[0];
