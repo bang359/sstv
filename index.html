@@ -254,6 +254,29 @@
             background: #000;
         }
         .page-frame[hidden] { display: none; }
+        .sound-unlock {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            z-index: 5;
+            transform: translate(-50%, -50%);
+            display: inline-flex;
+            align-items: center;
+            gap: 9px;
+            padding: 11px 18px;
+            border: 1px solid rgba(125, 211, 252, 0.42);
+            border-radius: 999px;
+            background: rgba(8, 15, 28, 0.86);
+            color: #e0f2fe;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 22px rgba(47, 109, 246, 0.2);
+            backdrop-filter: blur(8px);
+        }
+        .sound-unlock:hover { background: rgba(15, 32, 58, 0.94); border-color: rgba(125, 211, 252, 0.7); }
+        .sound-unlock[hidden] { display: none; }
+        .sound-unlock .sound-icon { font-size: 18px; line-height: 1; }
         .status-bar {
             display: flex;
             align-items: center;
@@ -280,6 +303,35 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+        .digital-clock {
+            align-self: center;
+            display: inline-flex;
+            align-items: baseline;
+            justify-content: center;
+            gap: 8px;
+            min-width: 132px;
+            padding: 6px 18px;
+            border: 1px solid rgba(47, 109, 246, 0.32);
+            border-radius: 999px;
+            background: rgba(10, 15, 24, 0.82);
+            box-shadow: 0 0 18px rgba(47, 109, 246, 0.16), inset 0 0 12px rgba(47, 109, 246, 0.08);
+            color: #7dd3fc;
+            font-family: "DIN Alternate", "Bahnschrift", "Consolas", "Menlo", monospace;
+            font-size: 22px;
+            font-weight: 700;
+            line-height: 1.2;
+            letter-spacing: 2px;
+            font-variant-numeric: tabular-nums;
+            text-shadow: 0 0 10px rgba(125, 211, 252, 0.55);
+            user-select: none;
+        }
+        .digital-clock .clock-date {
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            color: #94a3b8;
+            text-shadow: none;
         }
 
         /* ================= 弹窗 ================= */
@@ -426,6 +478,14 @@
             .stage { border-radius: 0; flex: none; width: 100%; aspect-ratio: 16 / 9; }
             #video-player { height: 100%; }
             .status-bar { padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line-soft); }
+            .digital-clock {
+                min-width: 0;
+                padding: 4px 14px;
+                font-size: 18px;
+                letter-spacing: 1px;
+            }
+            .digital-clock .clock-date { display: none; }
+            .sound-unlock { padding: 9px 14px; font-size: 13px; }
             .sidebar {
                 order: 2;
                 width: 100%;
@@ -477,6 +537,14 @@
         <div class="stage">
             <video id="video-player" controls autoplay playsinline webkit-playsinline></video>
             <iframe id="page-frame" class="page-frame" hidden allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+            <button class="sound-unlock" id="sound-unlock" type="button" hidden>
+                <span class="sound-icon" aria-hidden="true">🔊</span>
+                <span>点击开启声音 · 50%</span>
+            </button>
+        </div>
+        <div class="digital-clock" id="digital-clock" aria-label="当前时间">
+            <span id="clock-time">--:--:--</span>
+            <span class="clock-date" id="clock-date"></span>
         </div>
         <div class="status-bar" id="status-bar">
             <span class="status-dot"></span>
@@ -551,9 +619,30 @@
         var pageFrame = document.getElementById('page-frame');
         var statusBar = document.getElementById('status-bar');
         var statusText = document.getElementById('status-text');
+        var clockTime = document.getElementById('clock-time');
+        var clockDate = document.getElementById('clock-date');
+        var soundUnlock = document.getElementById('sound-unlock');
         var listEl = document.getElementById('channel-list');
         var countEl = document.getElementById('channel-count');
         var manageBtn = document.getElementById('btn-manage');
+
+        /* ---------- 播放器下方电子表 ---------- */
+        function padClock(n) {
+            return String(n).padStart(2, '0');
+        }
+        function updateClock() {
+            if (!clockTime) return;
+            var now = new Date();
+            clockTime.textContent = padClock(now.getHours()) + ':' +
+                padClock(now.getMinutes()) + ':' +
+                padClock(now.getSeconds());
+            if (clockDate) {
+                var week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
+                clockDate.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + week;
+            }
+        }
+        updateClock();
+        setInterval(updateClock, 1000);
 
         /* ---------- 内置频道（原列表保持不变） ---------- */
         /* 内置频道改为从 sstv.txt 读取：以后增删频道只改 txt，不用动本文件 */
@@ -723,35 +812,86 @@
         };
         window.__msHlsRetryCfg = HLS_RETRY_CFG;
 
+        var autoMuted = false;
+
+        function isPageFrameVisible() {
+            return !!(pageFrame && !pageFrame.hidden);
+        }
+
+        function updateSoundPrompt() {
+            if (!soundUnlock) return;
+            var show = autoMuted && video.muted && !isPageFrameVisible() && video.readyState > 0;
+            soundUnlock.hidden = !show;
+        }
+
         function applyPreferredVolume() {
             video.volume = DEFAULT_VOLUME;
             if (volumeUnlocked) video.muted = false;
         }
 
         function tryPlay() {
-            applyPreferredVolume();
+            video.volume = DEFAULT_VOLUME;
+            video.muted = false;
             var p = video.play();
             if (p && typeof p.then === 'function') {
                 p.catch(function () {
                     /* 浏览器禁止带声自动播放时，先静音播放；用户首次点击后恢复 50% 音量。 */
+                    autoMuted = true;
                     video.muted = true;
-                    video.play().catch(function () {
-                        setStatus('点击页面任意位置开始播放', '');
-                    });
+                    video.volume = DEFAULT_VOLUME;
+                    updateSoundPrompt();
+                    var mutedPlay = video.play();
+                    if (mutedPlay && typeof mutedPlay.catch === 'function') {
+                        mutedPlay.catch(function () {
+                            setStatus('点击“开启声音”或页面任意位置开始播放', '');
+                            updateSoundPrompt();
+                        });
+                    }
                 });
             }
         }
 
-        function unlockOnGesture() {
-            volumeUnlocked = true;
-            video.muted = false;
-            applyPreferredVolume();
-            if (video.paused) { video.play().catch(function () {}); }
-            document.removeEventListener('click', unlockOnGesture);
-            document.removeEventListener('touchstart', unlockOnGesture);
+        function removeAudioGestureListeners() {
+            document.removeEventListener('pointerdown', unlockAudio);
+            document.removeEventListener('touchstart', unlockAudio);
+            document.removeEventListener('keydown', unlockAudio);
         }
-        document.addEventListener('click', unlockOnGesture);
-        document.addEventListener('touchstart', unlockOnGesture);
+
+        function unlockAudio() {
+            if (!autoMuted && !video.muted) return;
+            volumeUnlocked = true;
+            video.volume = DEFAULT_VOLUME;
+            video.muted = false;
+            updateSoundPrompt();
+
+            var p = video.play();
+            if (p && typeof p.then === 'function') {
+                p.then(function () {
+                    autoMuted = false;
+                    video.volume = DEFAULT_VOLUME;
+                    updateSoundPrompt();
+                    removeAudioGestureListeners();
+                }).catch(function () {
+                    autoMuted = true;
+                    video.muted = true;
+                    updateSoundPrompt();
+                });
+            } else {
+                autoMuted = false;
+                updateSoundPrompt();
+                removeAudioGestureListeners();
+            }
+        }
+
+        video.addEventListener('volumechange', function () {
+            if (!video.muted) autoMuted = false;
+            updateSoundPrompt();
+        });
+        video.addEventListener('loadedmetadata', updateSoundPrompt);
+        video.addEventListener('canplay', updateSoundPrompt);
+        document.addEventListener('pointerdown', unlockAudio);
+        document.addEventListener('touchstart', unlockAudio, { passive: true });
+        document.addEventListener('keydown', unlockAudio);
 
         function detectType(url) {
             var u = String(url || '').toLowerCase().split('?')[0];
@@ -1124,6 +1264,7 @@
             video.hidden = true;
             pageFrame.hidden = false;
             if (pageFrame.getAttribute('src') !== ch.url) pageFrame.setAttribute('src', ch.url);
+            updateSoundPrompt();
             setStatus('正在播放：' + ch.name + '（网页嵌入，若画面未开始请点击画面）', 'ok');
         }
 
@@ -1133,6 +1274,7 @@
                 pageFrame.hidden = true;
                 pageFrame.removeAttribute('src');
             }
+            updateSoundPrompt();
         }
 
         listEl.addEventListener('click', function (e) {
